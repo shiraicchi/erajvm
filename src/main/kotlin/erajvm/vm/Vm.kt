@@ -1,0 +1,446 @@
+package erajvm.vm
+
+import java.time.LocalDateTime
+
+/**
+ * EraJVM's core VM: executes compiled eraBasic functions with Emuera.EM
+ * semantics — instruction execution, the variable system, function calls,
+ * SFMT RNG, regex caching, and the Emuera byte-compatible save format.
+ *
+ * Mirrors Emuera.EM's `Script/` namespace and emuera-tty's `vm/` module.
+ */
+
+/** A VM-level error — what TRY/CATCH will catch (task 2.11). */
+open class VmException(message: String) : RuntimeException(message)
+
+/**
+ * The one error TRY/CATCH catches: the function a CALL named is missing, as
+ * Emuera's `CALL_Instruction`/`GOTO_Instruction` treat it inside a TRYC block
+ * (task 2.11). Everything else — a type mismatch, a truncated record — throws
+ * out of a TRY region, exactly as Emuera's `ConvertArg` error does.
+ */
+class FunctionNotFoundException(message: String) : VmException(message)
+
+/** Looks up the function a CALL names (task 2.6). */
+fun interface FunctionTable {
+    fun find(name: String): CompiledFunction?
+}
+
+/** Builds a [FunctionTable] over a fixed set of functions. */
+fun functionTableOf(vararg functions: CompiledFunction): FunctionTable {
+    val byName = HashMap<String, CompiledFunction>(functions.size * 2)
+    for (function in functions) byName[function.name] = function
+    return FunctionTable { byName[it] }
+}
+
+/** What kind of write a console call carries (task 2.12). */
+enum class ConsoleWrite { PLAIN, BUTTON, HTML }
+
+/**
+ * The console frontend seam for PRINT, PRINTBUTTON and HTML_PRINT (task 2.12).
+ *
+ * Emuera writes every one of these onto the current console line
+ * (`EmueraConsole.Print.cs`); the libGDX frontend that draws styled segments,
+ * buttons and HTML tags is its own change, so this stays a seam here and the
+ * arguments arrive already evaluated.
+ */
+fun interface ConsoleOutput {
+    fun write(kind: ConsoleWrite, values: Array<Any>)
+}
+
+/**
+ * The save-format seam for SAVEDATA (task 2.13): Emuera writes its packet
+ * through `VariableEvaluator.SaveTo`; the byte format itself is group 7's, so
+ * this only names the one operation.
+ */
+fun interface SaveWrite {
+    fun save(fileName: String, values: Array<Any>)
+}
+
+/**
+ * The save-format seam for LOADDATA (task 2.13), Emuera's `LoadFrom`: returns
+ * the packet the store holds for [SaveWrite.fileName], or null when it holds
+ * none — which is what makes a LOADDATA fail in Emuera.
+ */
+fun interface SaveRead {
+    fun load(fileName: String): Array<Any>?
+}
+
+/**
+ * One VM run: the value the top-level function ended with, its execution
+ * cells, and the value the newest RETURN handed to a caller.
+ */
+class Execution(
+    val result: Any,
+    val cells: Array<Any?>,
+    /**
+     * The value the most recent RETURN handed to a caller frame — the slot the
+     * call expression of task 4.4 will read; null when no callee returned.
+     */
+    val lastReturnValue: Any? = null,
+    /**
+     * Set when a QUIT stopped the run (task 2.15): the script is over and the
+     * system proc returns to the title, as Emuera's `Console.Quit()` does.
+     */
+    val quit: Boolean = false,
+)
+
+/**
+ * The instruction-pointer loop and opcode dispatch (task 2.4).
+ *
+ * Execution walks a [CallFrame]'s [CompiledFunction.instructions] record by
+ * record: each instruction pointer is a word offset, advanced by
+ * `1 + operandCount`, and set by the branch opcodes (JUMP, IF, FOR, WHILE —
+ * tasks 2.7–2.9). CALL pushes the callee's frame (task 2.6) and RETURN pops
+ * this one (task 2.10), which is what resumes the caller: a single frame runs
+ * at a time. Opcodes whose task has not landed yet fail loudly rather than
+ * silently doing nothing.
+ */
+class Vm(
+    private val functions: FunctionTable = FunctionTable { null },
+    private val console: ConsoleOutput = ConsoleOutput { _, _ -> },
+    private val save: SaveWrite = SaveWrite { _, _ -> },
+    private val load: SaveRead = SaveRead { null },
+    private val evaluator: VariableEvaluator = VariableEvaluator(),
+) {
+    /**
+     * Runs [function] to its end and returns the value it ended with.
+     *
+     * Binding [args] to the callee's local variables is task 4.3's; the cells
+     * the arguments land in are the callee's leading execution cells.
+     */
+    fun execute(function: CompiledFunction, args: Array<Any>): Any =
+        executeWithCells(function, args).result
+
+    /**
+     * [execute] with the execution cells left visible afterwards — for the unit
+     * tests and, later, the debugger, until the variable system (3.x) and
+     * PRINT (2.12) give scripts a way to observe their own state.
+     */
+    internal fun executeWithCells(function: CompiledFunction, args: Array<Any>): Execution {
+        var frame = newFrame(function, args, returnTarget = null)
+        val topFrame = frame
+        val stack = ArrayDeque<CallFrame>()
+        var lastReturnValue: Any? = null
+        while (true) {
+            val words = frame.function.instructions
+            val pool = frame.function.operands
+            val functionName = frame.function.name
+            val cells = frame.localVars
+            if (frame.ip >= words.size) {
+                // A function that runs off its end: emuera-tty's `Instr::End`,
+                // which is a RETURN with no value. Whichever way a frame ends,
+                // the caller resumes at the return address the CALL left.
+                if (stack.isEmpty()) {
+                    return Execution(END_OF_FUNCTION_RESULT, cells, lastReturnValue)
+                }
+                val caller = stack.removeLast()
+                caller.ip = frame.returnTarget ?: caller.ip
+                frame = caller
+                continue
+            }
+            val recordLength = 1 + (words[frame.ip] and Codec.OPERAND_COUNT_MASK)
+            if (frame.ip + recordLength > words.size) {
+                throw VmException("$functionName: truncated instruction record at ${frame.ip}")
+            }
+            try {
+                when (val instr = Codec.decode(words, frame.ip)) {
+                    is Instruction.Assign -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] = evalOperand(pool, instr.expr, cells, functionName)
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Jump -> frame.ip = labelOffset(frame, instr.label)
+
+                    is Instruction.If ->
+                        frame.ip = if (truthy(evalOperand(pool, instr.condition, cells, functionName))) {
+                            frame.ip + recordLength
+                        } else {
+                            labelOffset(frame, instr.elseLabel)
+                        }
+
+                    is Instruction.While ->
+                        frame.ip = if (truthy(evalOperand(pool, instr.condition, cells, functionName))) {
+                            frame.ip + recordLength
+                        } else {
+                            labelOffset(frame, instr.exitLabel)
+                        }
+
+                    is Instruction.For -> {
+                        // Emuera's `REPEAT_Instruction`: the counter starts at
+                        // start, and end and step are evaluated here once — hence
+                        // the cache cells the NEXT reads.
+                        val counter = cellIndex(pool, instr.counter, functionName)
+                        val endCell = cellIndex(pool, instr.endCell, functionName)
+                        val stepCell = cellIndex(pool, instr.stepCell, functionName)
+                        val step =
+                            intValue(evalOperand(pool, instr.step, cells, functionName), "$functionName: FOR step")
+                        val start =
+                            intValue(evalOperand(pool, instr.start, cells, functionName), "$functionName: FOR start")
+                        cells[counter] = start
+                        cells[endCell] =
+                            intValue(evalOperand(pool, instr.end, cells, functionName), "$functionName: FOR end")
+                        cells[stepCell] = step
+                        frame.ip = if (forCondition(start, cells[endCell] as Long, step)) {
+                            frame.ip + recordLength
+                        } else {
+                            labelOffset(frame, instr.exitLabel)
+                        }
+                    }
+
+                    is Instruction.Next -> {
+                        // Emuera's `REND_Instruction`: the counter steps, and the
+                        // loop runs again while it is still in range.
+                        val counterIndex = cellIndex(pool, instr.counter, functionName)
+                        val counter = cells[counterIndex] as? Long
+                        if (counter == null) {
+                            // The loop never ran its body, so control cannot be
+                            // here; Emuera leaves the loop in that case as well.
+                            frame.ip += recordLength
+                        } else {
+                            val endCell = cellIndex(pool, instr.endCell, functionName)
+                            val stepCell = cellIndex(pool, instr.stepCell, functionName)
+                            val end = cells[endCell] as? Long
+                            val step = cells[stepCell] as? Long
+                            if (end == null || step == null) {
+                                throw VmException("$functionName: NEXT outside FOR")
+                            }
+                            val next = counter + step
+                            cells[counterIndex] = next
+                            frame.ip = if (forCondition(next, end, step)) {
+                                labelOffset(frame, instr.bodyLabel)
+                            } else {
+                                frame.ip + recordLength
+                            }
+                        }
+                    }
+
+                    is Instruction.Call -> {
+                        val name = evalOperand(pool, instr.functionName, cells, functionName)
+                        val calleeName = name as? String
+                            ?: throw VmException("$functionName: CALL name must be a string, not $name")
+                        val callee = functions.find(calleeName)
+                            ?: throw FunctionNotFoundException("function @$calleeName not found")
+                        val argValues = Array(instr.args.size) {
+                            evalOperand(pool, instr.args[it], cells, functionName)
+                        }
+                        stack.addLast(frame)
+                        frame = newFrame(callee, argValues, returnTarget = frame.ip + recordLength)
+                    }
+
+                    is Instruction.Return -> {
+                        val value = instr.value?.let { evalOperand(pool, it, cells, functionName) }
+                        val returned = frame
+                        if (stack.isEmpty()) {
+                            return Execution(value ?: RETURNED_NOTHING, cells, lastReturnValue)
+                        }
+                        frame = stack.removeLast()
+                        frame.ip = returned.returnTarget ?: frame.ip
+                        lastReturnValue = value
+                    }
+
+                    is Instruction.Try -> {
+                        // Emuera's `ErbLoader` tells the TRYC statement where
+                        // the CATCH is and the CATCH where the ENDCATCH is;
+                        // this record opens the region, holding both.
+                        frame.handlerStack.addLast(
+                            Handler(
+                                labelOffset(frame, instr.catchLabel),
+                                labelOffset(frame, instr.endLabel),
+                            ),
+                        )
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Catch -> {
+                        // Reached sequentially: the region completed with no
+                        // error, so the handler is dropped and skipped, as
+                        // Emuera's `CATCH_Instruction` jumps to the ENDCATCH.
+                        val handler = frame.handlerStack.removeLastOrNull()
+                        frame.ip = handler?.end ?: (frame.ip + recordLength)
+                    }
+
+                    is Instruction.Print -> {
+                        console.write(
+                            ConsoleWrite.PLAIN,
+                            Array(instr.args.size) { evalOperand(pool, instr.args[it], cells, functionName) },
+                        )
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.PrintButton -> {
+                        console.write(
+                            ConsoleWrite.BUTTON,
+                            arrayOf(
+                                evalOperand(pool, instr.label, cells, functionName),
+                                evalOperand(pool, instr.value, cells, functionName),
+                            ),
+                        )
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.HtmlPrint -> {
+                        console.write(
+                            ConsoleWrite.HTML,
+                            arrayOf(evalOperand(pool, instr.text, cells, functionName)),
+                        )
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.SaveData -> {
+                        val fileName = stringValue(
+                            evalOperand(pool, instr.fileName, cells, functionName),
+                            "$functionName: SAVEDATA file name",
+                        )
+                        val values = Array(instr.values.size) {
+                            evalOperand(pool, instr.values[it], cells, functionName)
+                        }
+                        save.save(fileName, values)
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.LoadData -> {
+                        val fileName = stringValue(
+                            evalOperand(pool, instr.fileName, cells, functionName),
+                            "$functionName: LOADDATA file name",
+                        )
+                        val values = load.load(fileName)
+                            ?: throw VmException("$functionName: no saved data in $fileName")
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] = values.firstOrNull() ?: UNSET_CELL_VALUE
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.GetTime -> {
+                        // Emuera packs YYYYMMDDHHMMSSmmm into one long and
+                        // leaves RESULT:0/RESULTS:0 as well; the formatted half
+                        // lands with the variable system (3.x).
+                        val now = LocalDateTime.now()
+                        var packed = now.year * 100L + now.monthValue
+                        packed = packed * 100 + now.dayOfMonth
+                        packed = packed * 100 + now.hour
+                        packed = packed * 100 + now.minute
+                        packed = packed * 100 + now.second
+                        packed = packed * 1000 + now.nano / 1_000_000
+                        cells[cellIndex(pool, instr.target, functionName)] = packed
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Quit -> {
+                        // Emuera's `Console.Quit()`: the script stops where it
+                        // stands and the system proc goes back to the title.
+                        return Execution(END_OF_FUNCTION_RESULT, topFrame.localVars, lastReturnValue, quit = true)
+                    }
+
+                    is Instruction.CharaAdd -> {
+                        // Emuera's `ADDCHARA_Instruction`: adds a character and
+                        // hands the new character number to the target cell.
+                        val target = cellIndex(pool, instr.args[0], functionName)
+                        val templateNo =
+                            intValue(evalOperand(pool, instr.args[1], cells, functionName), "$functionName: CHARA_ADD template")
+                        cells[target] = evaluator.addChara(templateNo)
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.CharaDel -> {
+                        // Emuera's `DELCHARA_Instruction`: removes the character
+                        // at the given number.
+                        val charaNo =
+                            intValue(evalOperand(pool, instr.args[0], cells, functionName), "$functionName: CHARA_DEL number")
+                        evaluator.delChara(charaNo)
+                        frame.ip += recordLength
+                    }
+
+                    else -> throw VmException("$functionName: ${instr.opcode.name} is not implemented yet")
+                }
+            } catch (notFound: FunctionNotFoundException) {
+                // A missing function inside a TRY region hands control to that
+                // region's handler, as Emuera does for a failed TRYC call.
+                val handler = frame.handlerStack.removeLastOrNull()
+                    ?: throw notFound
+                frame.ip = handler.body
+            }
+        }
+    }
+
+    private fun newFrame(function: CompiledFunction, args: Array<Any>, returnTarget: Int?): CallFrame {
+        val cells = arrayOfNulls<Any>(function.operands.cellCount)
+        // Arguments bind to the callee's leading cells — where the callee's
+        // parameters live; the variable system's ARG/LOCAL_ variables attach
+        // to this convention in task 4.3.
+        args.forEachIndexed { index, value -> if (index < cells.size) cells[index] = value }
+        return CallFrame(function, 0, cells, returnTarget, args)
+    }
+
+    private fun cellIndex(pool: OperandPool, index: Int, functionName: String): Int {
+        val operand = pool[index]
+        if (operand is Operand.Cell) return operand.index
+        throw VmException("$functionName: assignment target is a ${operand::class.simpleName}, not a cell")
+    }
+
+    private fun evalOperand(pool: OperandPool, index: Int, cells: Array<Any?>, functionName: String): Any =
+        when (val operand = pool[index]) {
+            is Operand.Const -> operand.value
+            is Operand.Cell -> cells[operand.index] ?: UNSET_CELL_VALUE
+            is Operand.LabelRef ->
+                throw VmException("$functionName: label '${operand.name}' is not a value")
+        }
+
+    private fun stringValue(value: Any?, where: String): String = value as? String
+        ?: throw VmException("$where: expected a string, not $value")
+
+    private fun labelOffset(frame: CallFrame, operandIndex: Int): Int {
+        val operand = frame.function.operands[operandIndex]
+        val labelName = (operand as? Operand.LabelRef)?.name
+            ?: throw VmException("${frame.function.name}: operand $operandIndex is not a label")
+        return frame.function.labels[labelName]
+            ?: throw VmException("${frame.function.name}: unresolved label $labelName")
+    }
+
+    /** eraBasic's truth test: an int holds unless 0; a string holds unless empty. */
+    private fun truthy(value: Any?): Boolean = when (value) {
+        null -> false
+        is Long -> value != 0L
+        is Int -> value != 0
+        is String -> value.isNotEmpty()
+        else -> throw VmException("expected an int or string condition, not $value")
+    }
+
+    private fun intValue(value: Any?, where: String): Long = when (value) {
+        is Long -> value
+        is Int -> value.toLong()
+        else -> throw VmException("$where: expected an int, not $value")
+    }
+
+    /**
+     * Emuera's loop range test (`REPEAT_Instruction`): the end is exclusive,
+     * and a zero step never enters the body.
+     */
+    private fun forCondition(counter: Long, end: Long, step: Long): Boolean = when {
+        step > 0 -> counter < end
+        step < 0 -> counter > end
+        else -> false
+    }
+
+    companion object {
+        /**
+         * What a function that never RETURNed ends with: emuera-tty's
+         * `Instr::End` is `RETURN 0` outside a #FUNCTION.
+         */
+        val END_OF_FUNCTION_RESULT: Any = 0L
+
+        /**
+         * What a RETURN that carried no value ends with — also 0, as in
+         * emuera-tty's `Instr::Return` with no operands.
+         */
+        val RETURNED_NOTHING: Any = 0L
+
+        /**
+         * An execution cell nothing ever wrote. eraBasic's unset numeric
+         * variables read as 0; typed defaults (and unset strings) arrive with
+         * the variable system.
+         */
+        val UNSET_CELL_VALUE: Any = 0L
+    }
+}
