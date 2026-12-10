@@ -1,5 +1,7 @@
 package erajvm.vm
 
+import erajvm.parser.csvloader.CsvNameTables
+
 /**
  * Every variable a running game holds, as Emuera's `VariableData`
  * (`Script/Statements/Variable/VariableData.cs`) holds it.
@@ -68,6 +70,10 @@ class VariableStore(
 
     /** Emuera's user `#DIM` variables, by creation order — also the save order. */
     val arrays: LinkedHashMap<Int, ArrayVariable> = LinkedHashMap()
+
+    /** CSV name tables (CHARA/ITEM/SKILL …) loaded at startup, queried by
+     * `CHARDATA`, `ITEMDATA` and keyword→integer resolution. Empty by default. */
+    var csvNameTables: CsvNameTables = CsvNameTables()
 
     /** Emuera's `GLOBAL`: the built-in integer globals scripts address by name. */
     val globals: LongArray get() = dataIntegerArray[VariableCode.GLOBAL.index]

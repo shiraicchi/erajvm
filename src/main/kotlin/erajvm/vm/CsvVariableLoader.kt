@@ -1,6 +1,9 @@
 package erajvm.vm
 
+import erajvm.parser.csvloader.CsvNameTables
+import erajvm.parser.csvloader.loadNameTables
 import java.io.File
+import java.nio.file.Paths
 
 /**
  * Loads `VariableSize.CSV` and `GAMEBASE.CSV` at startup (task 3.8), mirroring
@@ -128,3 +131,7 @@ fun loadGameBaseCsv(path: String): GameBase {
 
     return result
 }
+
+/** Loads CHARA.CSV, ITEM.CSV, SKILL.CSV name tables from [path]'s directory. */
+fun loadCsvNameTables(path: String): CsvNameTables =
+    loadNameTables(Paths.get(path))
