@@ -49,8 +49,12 @@ sealed class Instruction {
         override val opcode = Opcode.ASSIGN
     }
 
-    /** CALL name, args… — Emuera's `CALLF_Instruction` (task 2.6). */
-    class Call(val functionName: Int, val args: IntArray) : Instruction() {
+    /**
+     * CALL name, target, args… — Emuera's `CALLF_Instruction` (task 2.6). [target]
+     * is the caller cell the return value is stored into when the callee returns
+     * (task 4.4 — RETURN value propagation to the caller's expression stack).
+     */
+    class Call(val functionName: Int, val target: Int, val args: IntArray) : Instruction() {
         override val opcode = Opcode.CALL
     }
 
@@ -191,7 +195,7 @@ object Codec {
     fun encode(instr: Instruction): IntArray {
         val operands: IntArray = when (instr) {
             is Instruction.Assign -> intArrayOf(instr.target, instr.expr)
-            is Instruction.Call -> intArrayOf(instr.functionName, *instr.args)
+            is Instruction.Call -> intArrayOf(instr.functionName, instr.target, *instr.args)
             is Instruction.Jump -> intArrayOf(instr.label)
             is Instruction.If -> intArrayOf(instr.condition, instr.elseLabel)
             is Instruction.For -> intArrayOf(
@@ -229,7 +233,7 @@ object Codec {
         val operands = IntArray(header and OPERAND_COUNT_MASK) { words[offset + 1 + it] }
         return when (Opcode.entries[id]) {
             Opcode.ASSIGN -> Instruction.Assign(operands[0], operands[1])
-            Opcode.CALL -> Instruction.Call(operands[0], operands.copyOfRange(1, operands.size))
+            Opcode.CALL -> Instruction.Call(operands[0], operands[1], operands.copyOfRange(2, operands.size))
             Opcode.JUMP -> Instruction.Jump(operands[0])
             Opcode.IF -> Instruction.If(operands[0], operands[1])
             Opcode.FOR -> Instruction.For(

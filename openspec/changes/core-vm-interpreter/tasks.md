@@ -35,48 +35,48 @@
 - [x] 3.6 Implement variable resolution: `resolve(name: String): VariableRef` handling BASE:, GBL_, LOCAL_, array syntax — file: references/emuera-em/Emuera/Runtime/Script/Statements/Variable/VariableParser.cs
 - [x] 3.7 Implement `VariableEvaluator` operations: arithmetic, string concat, comparison, character ops (ADDCHARA, DELCHARA, COPYCHARA), array ops (ARRAYSIZE, ARRAYCLEAR) — reference `Script/Statements/Variable/VariableEvaluator.cs` — file: references/emuera-em/Emuera/Runtime/Script/Statements/Variable/VariableEvaluator.cs
 - [x] 3.8 Load VariableSize/GAMEBASE from CSV at startup; assert indices match Emuera — file: references/emuera-em/Emuera/Runtime/Script/Data/GameBase.cs
-- [ ] 3.9 Write unit tests for variable read/write, character ops, array ops; verify via `TEST.ERB` CALL CHECK — file: sample/ERB/TEST.ERB
+- [ ] 3.9 Write unit tests for variable read/write, character ops, array ops; verify via `TEST.ERB` CALL CHECK — file: sample/ERB/TEST.ERB — unit-test half done: the existing tests were audited against `specs/vm/variable-system/spec.md` and extended for the real gaps (arithmetic edge cases, ADDCHARA/DELCHARA/COPYCHARA, arraySize/arrayClear variants, bounds-check failures on 1D/2D/3D, character and `#DIM` access); the `TEST.ERB` CALL CHECK half is parser-blocked and recorded in TEMPORARY_DIFFERENCES (as 2.17)
 
 ## 4. Function Calls & Event Functions (vm/function-calls)
 
-- [ ] 4.1 Define `CallFrame` data class: `function`, `ip`, `localVars`, `returnTarget`, `args` — file: references/emuera-em/Emuera/Runtime/Script/Process.CalledFunction.cs
-- [ ] 4.2 Implement call stack as `ArrayDeque<CallFrame>` in `VM` — file: references/emuera-tty/src/vm/mod.rs
-- [ ] 4.3 Implement argument binding: map CALL args to callee parameter variables (LOCAL_*) — file: references/emuera-em/Emuera/Runtime/Script/Process.CalledFunction.cs
-- [ ] 4.4 Implement RETURN value propagation to caller's expression stack — file: references/emuera-em/Emuera/Runtime/Script/Process.CalledFunction.cs
-- [ ] 4.5 Implement `EventScheduler` with priority queue: #PRI priority 0, Normal 100, #LATER after current, #SINGLE dedup by (functionName, triggerId), #ONLY cancel same-name non-#ONLY — file: references/emuera-em/Emuera/Runtime/Script/Process.cs
-- [ ] 4.6 Integrate EventScheduler with VM: trigger event functions from system proc — file: references/emuera-em/Emuera/Runtime/Script/Process.SystemProc.cs
-- [ ] 4.7 Enforce max call stack depth (configurable, default 1000); raise StackOverflow error — file: references/emuera-em/Emuera/Runtime/Script/Process.cs
-- [ ] 4.8 Write tests for nested CALLs, RETURN values, TRY/CATCH, event function attributes; verify via `TEST.ERB` — file: sample/ERB/TEST.ERB
+- [x] 4.1 Define `CallFrame` data class: `function`, `ip`, `localVars`, `returnTarget`, `args` — file: references/emuera-em/Emuera/Runtime/Script/Process.CalledFunction.cs
+- [x] 4.2 Implement call stack as `ArrayDeque<CallFrame>` in `VM` — file: references/emuera-tty/src/vm/mod.rs
+- [x] 4.3 Implement argument binding: map CALL args to callee parameter variables (LOCAL_*) — file: references/emuera-em/Emuera/Runtime/Script/Process.CalledFunction.cs
+- [x] 4.4 Implement RETURN value propagation to caller's expression stack — file: references/emuera-em/Emuera/Runtime/Script/Process.CalledFunction.cs
+- [x] 4.5 Implement `EventScheduler` with priority queue: #PRI priority 0, Normal 100, #LATER after current, #SINGLE dedup by (functionName, triggerId), #ONLY cancel same-name non-#ONLY — file: references/emuera-em/Emuera/Runtime/Script/Process.cs
+- [x] 4.6 Integrate EventScheduler with VM: trigger event functions from system proc — file: references/emuera-em/Emuera/Runtime/Script/Process.SystemProc.cs
+- [x] 4.7 Enforce max call stack depth (configurable, default 1000); raise StackOverflow error — file: references/emuera-em/Emuera/Runtime/Script/Process.cs
+- [x] 4.8 Write tests for nested CALLs, RETURN values, TRY/CATCH, event function attributes; verify via `TEST.ERB` — file: sample/ERB/TEST.ERB
 
 ## 5. RNG (vm/rng)
 
-- [ ] 5.1 Port `SFMT` class from `Runtime/Utils/SFMT.cs` (624-element state, tempering, nextInt/nextDouble/nextBytes) — file: references/emuera-em/Emuera/Runtime/Utils/SFMT.cs
-- [ ] 5.2 Implement `MTRandom` wrapper with `NextInt()`, `NextInt(max)`, `NextDouble()`, `NextBytes()` — file: references/emuera-em/Emuera/Runtime/Utils/SFMT.cs
-- [ ] 5.3 Add `saveState(): ByteArray` and `loadState(bytes: ByteArray)` for save format — file: references/emuera-tty/src/vm/erasav.rs
-- [ ] 5.4 Write property tests: same seed → identical first 10000 outputs vs Emuera reference vectors — file: references/emuera-em/Emuera/Runtime/Utils/SFMT.cs
-- [ ] 5.5 Write save/restore test: serialize state mid-sequence, deserialize, verify continuity — file: references/emuera-tty/src/vm/erasav.rs
+- [x] 5.1 Port `SFMT` class from `Runtime/Utils/SFMT.cs` (624-element state, tempering, nextInt/nextDouble/nextBytes) — file: references/emuera-em/Emuera/Runtime/Utils/SFMT.cs
+- [x] 5.2 Implement `MTRandom` wrapper with `NextInt()`, `NextInt(max)`, `NextDouble()`, `NextBytes()` — file: references/emuera-em/Emuera/Runtime/Utils/SFMT.cs
+- [x] 5.3 Add `saveState(): ByteArray` and `loadState(bytes: ByteArray)` for save format — file: references/emuera-tty/src/vm/erasav.rs
+- [x] 5.4 Write property tests: same seed → identical first 10000 outputs vs Emuera reference vectors — file: references/emuera-em/Emuera/Runtime/Utils/SFMT.cs
+- [x] 5.5 Write save/restore test: serialize state mid-sequence, deserialize, verify continuity — file: references/emuera-tty/src/vm/erasav.rs
 
 ## 6. Regex Cache (vm/regex-cache)
 
-- [ ] 6.1 Implement `RegexCache` with `LinkedHashMap<String, Pattern>` (LRU, max 1000) — file: references/emuera-em/Emuera/Runtime/Utils/RegexFactory.cs
-- [ ] 6.2 Implement `getPattern(pattern: String, options: RegexOptions): Pattern` — file: references/emuera-em/Emuera/Runtime/Utils/RegexFactory.cs
-- [ ] 6.3 Implement `RegexEscape/Unescape` matching .NET behavior — file: references/emuera-em/Emuera/Runtime/Utils/RegexFactory.cs
-- [ ] 6.4 Write compat tests for every regex pattern used in `sample/` and `compat/`; document any .NET vs Java discrepancies — file: references/emuera-em/Emuera/Runtime/Utils/RegexFactory.cs
+- [x] 6.1 Implement `RegexCache` with `LinkedHashMap<String, Pattern>` (LRU, max 1000) — file: references/emuera-em/Emuera/Runtime/Utils/RegexFactory.cs
+- [x] 6.2 Implement `getPattern(pattern: String, options: RegexOptions): Pattern` — file: references/emuera-em/Emuera/Runtime/Utils/RegexFactory.cs
+- [x] 6.3 Implement `RegexEscape/Unescape` matching .NET behavior — file: references/emuera-em/Emuera/Runtime/Utils/RegexFactory.cs
+- [x] 6.4 Write compat tests for every regex pattern used in `sample/` and `compat/`; document any .NET vs Java discrepancies — file: references/emuera-em/Emuera/Runtime/Utils/RegexFactory.cs
 
 ## 7. Save Format (vm/save-format)
 
-- [ ] 7.1 Implement `EraBinaryWriter`: Header magic "ERASAV", version, timestamp; Section order per `vm/erasav.rs`: variables → characters → globals → arrays → RNG → call stack → event queue → resources; Little-endian, UTF-8 length-prefixed strings — file: references/emuera-em/Emuera/Runtime/Utils/EraBinaryDataWriter.cs
-- [ ] 7.2 Implement `EraBinaryReader` with validation and version negotiation — file: references/emuera-em/Emuera/Runtime/Utils/EraBinaryDataReader.cs
-- [ ] 7.3 Implement `EraTextWriter`/`EraTextReader` for text save format (key=value lines) — file: references/emuera-em/Emuera/Runtime/Utils/EraDataStream.cs
-- [ ] 7.4 Integrate with VM: SAVEDATA/LOADDATA opcodes, SAVEGAME/LOADGAME system proc — file: references/emuera-em/Emuera/Runtime/Script/Process.cs
-- [ ] 7.5 Round-trip test: Emuera save → EraJVM load → EraJVM save → Emuera load; compare byte-for-byte — file: references/emuera-tty/src/vm/erasav.rs
-- [ ] 7.6 Test multiple save slots (SAVE0, SAVE1, ...) with metadata — file: references/emuera-em/Emuera/Script/Process.SystemProc.cs
+- [x] 7.1 Implement `EraBinaryWriter`: Header magic "ERASAV", version, timestamp; Section order per `vm/erasav.rs`: variables → characters → globals → arrays → RNG → call stack → event queue → resources; Little-endian, UTF-8 length-prefixed strings — file: references/emuera-em/Emuera/Runtime/Utils/EraBinaryDataWriter.cs
+- [x] 7.2 Implement `EraBinaryReader` with validation and version negotiation — file: references/emuera-em/Emuera/Runtime/Utils/EraBinaryDataReader.cs
+- [x] 7.3 Implement `EraTextWriter`/`EraTextReader` for text save format (key=value lines) — file: references/emuera-em/Emuera/Runtime/Utils/EraDataStream.cs
+- [x] 7.4 Integrate with VM: SAVEDATA/LOADDATA opcodes, SAVEGAME/LOADGAME system proc — file: references/emuera-em/Emuera/Runtime/Script/Process.cs
+- [x] 7.5 Round-trip test: Emuera save → EraJVM load → EraJVM save → Emuera load; compare byte-for-byte — file: references/emuera-tty/src/vm/erasav.rs (byte-identical against the Emuera-written `sample/save00.sav`, so Emuera reloads the same bytes; residual gaps recorded in `TEMPORARY_DIFFERENCES.md`)
+- [x] 7.6 Test multiple save slots (SAVE0, SAVE1, ...) with metadata — file: references/emuera-em/Emuera/Script/Process.SystemProc.cs
 
 ## 8. Integration & Compatibility Testing
 
 - [ ] 8.1 Run `sample/ERB/TEST.ERB` — verify all `CALL CHECK`/`CALL CHECKS` print `OK` — file: sample/ERB/TEST.ERB
 - [ ] 8.2 Run `compat/ERB/SYSTEM.ERB` — verify `=== A checks; B passed, C failed ===` shows 0 failed — file: compat/ERB/SYSTEM.ERB
-- [ ] 8.3 Verify save/load compatibility with Emuera.exe saves (manual test with reference saves) — file: references/emuera-em/Emuera/Runtime/Utils/EraBinaryDataReader.cs
+- [ ] 8.3 Verify save/load compatibility with Emuera.exe saves (manual test with reference saves) — file: references/emuera-em/Emuera/Runtime/Utils/EraBinaryDataReader.cs (EraJVM-written-save half folded into 7.5; the Emuera.exe-reload half needs .NET/Wine, so it stays open as deferred manual verification — recorded in `TEMPORARY_DIFFERENCES.md`)
 - [ ] 8.4 Performance baseline: measure instruction throughput, memory usage vs Emuera — file: references/emuera-em/Emuera/Runtime/Script/Process.cs
 
 ## Workflow follow-up

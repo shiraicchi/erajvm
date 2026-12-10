@@ -73,8 +73,9 @@ class CharacterVariables(val data: CharacterData = CharacterData()) {
         }
 
     /**
-     * `NAME:0`. The store's map key is this name as well; renaming a character
-     * goes through [VariableStore.addCharacter] so the two stay in step.
+     * `NAME:0` — the character's name, as Emuera's `DataString[NAME]` holds it.
+     * The store's map key is an internal identity for the same character, which
+     * differs when two characters share a name.
      */
     var name: String?
         get() = data.dataString[VariableCode.NAME.index]

@@ -60,9 +60,9 @@ class VariableStore(
         }
 
     /**
-     * The characters, keyed by name (what `BASE:<name>:<variable>` names) and
-     * kept in insertion order, so character number follows creation order —
-     * task 3.4 fills these in.
+     * The characters in creation order, so character number follows creation
+     * order — task 3.4 fills these in. The key is each character's name, made
+     * unique when two characters share one (see [addCharacter]).
      */
     val characters: LinkedHashMap<String, CharacterVariables> = LinkedHashMap()
 
@@ -76,11 +76,19 @@ class VariableStore(
     val globalStrings: Array<String?> get() = dataStringArray[VariableCode.GLOBALS.index]
 
     /**
-     * Adds a character's variables, replacing any character already holding
-     * that name (a renamed character), as Emuera's character list does.
+     * Adds a character's variables.
+     *
+     * Emuera's `CharacterList` is a plain list, so two characters may hold the
+     * same name and each keeps its own number. The map's key has to stay unique
+     * for that to hold here, so a name already taken gets an internal key; the
+     * character's name is its NAME variable, not this key, and a lookup by name
+     * finds the first character holding it.
      */
     fun addCharacter(name: String, variables: CharacterVariables): CharacterVariables {
-        characters[name] = variables
+        var key = name
+        var taken = 1
+        while (characters.containsKey(key)) key = "$name#${++taken}"
+        characters[key] = variables
         return variables
     }
 

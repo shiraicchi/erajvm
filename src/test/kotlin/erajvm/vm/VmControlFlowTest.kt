@@ -248,7 +248,7 @@ class VmControlFlowTest {
     fun callRunsTheCalleeAndTheCallerResumesAfterItsCall() {
         val callee = FunctionBuilder("CALLEE")
         val caller = FunctionBuilder("CALLER")
-        caller.emit(Instruction.Call(caller.const("CALLEE"), IntArray(0)))
+        caller.emit(Instruction.Call(caller.const("CALLEE"), caller.cell(1), IntArray(0)))
         caller.emit(Instruction.Assign(caller.cell(0), caller.const(77L)))
 
         val vmWithTable = Vm(functionTableOf(callee.build()))
@@ -263,11 +263,12 @@ class VmControlFlowTest {
         callee.emit(Instruction.Return(callee.cell(0)))
         val caller = FunctionBuilder("CALLER")
         val arg = caller.const(77L)
-        caller.emit(Instruction.Call(caller.const("CALLEE"), intArrayOf(arg)))
+        caller.emit(Instruction.Call(caller.const("CALLEE"), caller.cell(0), intArrayOf(arg)))
 
         val vmWithTable = Vm(functionTableOf(callee.build()))
         val execution = vmWithTable.executeWithCells(caller.build(), emptyArray())
 
+        assertEquals(77L, execution.cells[0])
         assertEquals(77L, execution.lastReturnValue)
     }
 
@@ -276,11 +277,11 @@ class VmControlFlowTest {
         val callee = FunctionBuilder("CALLEE")
         callee.emit(Instruction.Return(callee.const(7L)))
         val middle = FunctionBuilder("MIDDLE")
-        middle.emit(Instruction.Call(middle.const("CALLEE"), IntArray(0)))
+        middle.emit(Instruction.Call(middle.const("CALLEE"), middle.cell(1), IntArray(0)))
         middle.emit(Instruction.Assign(middle.cell(0), middle.const(55L)))
         middle.emit(Instruction.Return(middle.const(9L)))
         val caller = FunctionBuilder("CALLER")
-        caller.emit(Instruction.Call(caller.const("MIDDLE"), IntArray(0)))
+        caller.emit(Instruction.Call(caller.const("MIDDLE"), caller.cell(1), IntArray(0)))
         caller.emit(Instruction.Assign(caller.cell(0), caller.const(33L)))
         caller.emit(Instruction.Return(caller.const(99L)))
 
@@ -300,7 +301,7 @@ class VmControlFlowTest {
         val caller = FunctionBuilder("CALLER")
         val name = caller.newCell()
         caller.emit(Instruction.Assign(name, caller.const("CALLEE")))
-        caller.emit(Instruction.Call(name, IntArray(0)))
+        caller.emit(Instruction.Call(name, caller.cell(0), IntArray(0)))
 
         val vmWithTable = Vm(functionTableOf(callee.build()))
         val execution = vmWithTable.executeWithCells(caller.build(), emptyArray())
@@ -311,7 +312,7 @@ class VmControlFlowTest {
     @Test
     fun callingAMissingFunctionFailsLoudly() {
         val builder = FunctionBuilder("CALLER")
-        builder.emit(Instruction.Call(builder.const("MISSING"), IntArray(0)))
+        builder.emit(Instruction.Call(builder.const("MISSING"), builder.cell(0), IntArray(0)))
 
         val error = assertFailsWith<VmException> { vm.execute(builder.build(), emptyArray()) }
 
@@ -321,7 +322,7 @@ class VmControlFlowTest {
     @Test
     fun callNamesMustBeStrings() {
         val builder = FunctionBuilder("CALLER")
-        builder.emit(Instruction.Call(builder.cell(0), IntArray(0)))
+        builder.emit(Instruction.Call(builder.cell(0), builder.cell(1), IntArray(0)))
 
         val error = assertFailsWith<VmException> { vm.execute(builder.build(), emptyArray()) }
 
@@ -354,5 +355,60 @@ class VmControlFlowTest {
         val error = assertFailsWith<VmException> { vm.execute(builder.build(), emptyArray()) }
 
         assertTrue(error.message!!.contains("NOWHERE"), "message was: ${error.message}")
+    }
+
+    // ---- task 4.3: argument binding (ARG_/LOCAL_ -> frame cells) ----
+
+    @Test
+    fun argVariableResolvesToItsArgumentCell() {
+        val frame = CallFrame(
+            CompiledFunction("F", intArrayOf(), OperandPool(), emptyMap()),
+            0, arrayOfNulls<Any>(8), null, arrayOf(10L, 20L),
+        )
+        assertEquals(0, frame.cellIndexForVariable(resolve("ARG:1")))
+        assertEquals(1, frame.cellIndexForVariable(resolve("ARG:2")))
+        assertNull(frame.cellIndexForVariable(resolve("ARG:3")))
+    }
+
+    @Test
+    fun localVariableResolvesToTheCellAfterTheArguments() {
+        val frame = CallFrame(
+            CompiledFunction("F", intArrayOf(), OperandPool(), emptyMap()),
+            0, arrayOfNulls<Any>(8), null, arrayOf(10L, 20L),
+        )
+        assertEquals(2, frame.cellIndexForVariable(resolve("LOCAL:1")))
+        assertEquals(3, frame.cellIndexForVariable(resolve("LOCAL:2")))
+        assertNull(frame.cellIndexForVariable(resolve("LOCAL:7")))
+    }
+
+    @Test
+    fun nonFrameLocalVariableResolvesToNoCell() {
+        val frame = CallFrame(
+            CompiledFunction("F", intArrayOf(), OperandPool(), emptyMap()),
+            0, arrayOfNulls<Any>(4), null, emptyArray(),
+        )
+        assertNull(frame.cellIndexForVariable(resolve("MONEY")))
+        assertNull(frame.cellIndexForVariable(resolve("RESULT:1")))
+    }
+
+    @Test
+    fun nestedCallsKeepLocalCellsIndependentPerFrame() {
+        // B sets its own cell(5) to 20; A sets its own cell(5) to 10, calls B,
+        // then returns its own cell(5). B's write must not clobber A's cell(5).
+        val b = FunctionBuilder("B")
+        b.emit(Instruction.Assign(b.cell(5), b.const(20L)))
+        b.emit(Instruction.Return(b.cell(5)))
+
+        val a = FunctionBuilder("A")
+        a.emit(Instruction.Assign(a.cell(5), a.cell(0)))
+        a.emit(Instruction.Call(a.const("B"), a.cell(6), IntArray(0)))
+        a.emit(Instruction.Return(a.cell(5)))
+
+        val vmWithTable = Vm(functionTableOf(b.build(), a.build()))
+        val caller = FunctionBuilder("CALLER")
+        caller.emit(Instruction.Assign(caller.cell(0), caller.const(10L)))
+        caller.emit(Instruction.Call(caller.const("A"), caller.cell(1), intArrayOf(caller.cell(0))))
+
+        assertEquals(10L, vmWithTable.executeWithCells(caller.build(), emptyArray()).lastReturnValue)
     }
 }

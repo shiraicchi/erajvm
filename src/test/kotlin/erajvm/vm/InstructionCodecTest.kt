@@ -39,7 +39,7 @@ class InstructionCodecTest {
     fun decodeRoundTripsEveryOpcode() {
         val instructions = listOf(
             Instruction.Assign(0, 1),
-            Instruction.Call(2, intArrayOf(3, 4, 5)),
+            Instruction.Call(2, 3, intArrayOf(4, 5)),
             Instruction.Jump(6),
             Instruction.If(7, 8),
             Instruction.For(9, 10, 11, 12, 13, 14, 15),

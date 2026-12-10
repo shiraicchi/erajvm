@@ -2,6 +2,7 @@ package erajvm.vm
 
 import java.util.concurrent.TimeUnit.SECONDS
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -77,6 +78,26 @@ class ArrayVariableTest {
     }
 
     @Test
+    fun `a 3D array checks all three dimensions against their own lengths`() {
+        val array = ArrayVariable("CUBE", isString = false, lengths = intArrayOf(2, 3, 4))
+        assertFailsWith<VmException> { array.get(2, 0, 0) }
+        assertFailsWith<VmException> { array.get(0, 3, 0) }
+        assertFailsWith<VmException> { array.get(0, 0, 4) }
+        assertFailsWith<VmException> { array.set(1L, 0, 0, -1) }
+        assertEquals(0L, array.get(1, 2, 3))
+    }
+
+    @Test
+    fun `a failed write leaves every other element alone`() {
+        val array = ArrayVariable("COUNTER", isString = false, lengths = intArrayOf(4))
+        array.set(1L, 0)
+        assertFailsWith<VmException> { array.set(2L, 4) }
+        assertFailsWith<VmException> { array.set(2L, -1) }
+        assertEquals(1L, array.get(0))
+        assertEquals(0L, array.get(1))
+    }
+
+    @Test
     fun `reading a string array as an integer fails and the other way round`() {
         val ints = ArrayVariable("COUNTER", isString = false, lengths = intArrayOf(2))
         assertFailsWith<IllegalArgumentException> { ints.getString(0) }
@@ -94,6 +115,56 @@ class ArrayVariableTest {
             ArrayVariable("BAD", false, lengths = intArrayOf(1000, 1000, 1000))
         }
         assertFailsWith<IllegalArgumentException> { ArrayVariable("CONSTARR", false, lengths = intArrayOf(2, 2), isConst = true) }
+    }
+
+    @Test
+    fun `a character variable cannot be declared 3D, as Emuera's CHARADATA cannot`() {
+        assertFailsWith<IllegalArgumentException> {
+            ArrayVariable("BADCHAR", false, lengths = intArrayOf(2, 2, 2), isCharaData = true)
+        }
+        // 2D is the most a CHARADATA array may be
+        val ok = ArrayVariable("OKCHAR", false, lengths = intArrayOf(2, 2), isCharaData = true)
+        assertEquals(2, ok.dimension)
+    }
+
+    @Test
+    fun `initial values cannot outnumber the elements they fill`() {
+        assertFailsWith<IllegalArgumentException> {
+            ArrayVariable("TOOMANY", false, lengths = intArrayOf(2), defaultInts = longArrayOf(1, 2, 3))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ArrayVariable("TOOMANY", true, lengths = intArrayOf(2), defaultStrings = arrayOf("a", "b", "c"))
+        }
+        // a shorter list is fine: the rest keep their default
+        val short = ArrayVariable("SHORT", false, lengths = intArrayOf(3), defaultInts = longArrayOf(1, 2))
+        short.setDefault()
+        assertContentEquals(longArrayOf(1, 2, 0), short.data)
+    }
+
+    @Test
+    fun `a const must give every element a value`() {
+        assertFailsWith<IllegalArgumentException> {
+            ArrayVariable("HALF", false, lengths = intArrayOf(4), isConst = true, defaultInts = longArrayOf(1, 2))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ArrayVariable("NONE", false, lengths = intArrayOf(4), isConst = true)
+        }
+        val all = ArrayVariable("ALL", false, lengths = intArrayOf(3), isConst = true, defaultInts = longArrayOf(1, 2, 3))
+        all.setDefault()
+        assertContentEquals(longArrayOf(1, 2, 3), all.data)
+    }
+
+    @Test
+    fun `only a plain 1D variable can be given initial values`() {
+        assertFailsWith<IllegalArgumentException> {
+            ArrayVariable("GRID", false, lengths = intArrayOf(2, 2), defaultInts = longArrayOf(1, 2, 3, 4))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ArrayVariable("REFARR", false, lengths = intArrayOf(2), isReference = true, defaultInts = longArrayOf(1, 2))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ArrayVariable("CHARAARR", false, lengths = intArrayOf(2), isCharaData = true, defaultInts = longArrayOf(1, 2))
+        }
     }
 
     @Test
@@ -141,5 +212,15 @@ class ArrayVariableTest {
         assertFalse(array.isStatic)
         assertFalse(array.isReference)
         assertTrue(array.isCharaData)
+    }
+
+    @Test
+    fun `asking for a dimension the declaration does not have fails`() {
+        val array = ArrayVariable("COUNTER", isString = false, lengths = intArrayOf(4))
+        assertFailsWith<IllegalArgumentException> { array.length(1) }
+        assertFailsWith<IllegalArgumentException> { array.length(-1) }
+        val grid = ArrayVariable("GRID", isString = false, lengths = intArrayOf(3, 4))
+        assertFailsWith<IllegalArgumentException> { grid.length() }
+        assertFailsWith<IllegalArgumentException> { grid.length(2) }
     }
 }

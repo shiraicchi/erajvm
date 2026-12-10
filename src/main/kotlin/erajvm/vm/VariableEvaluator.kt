@@ -51,10 +51,7 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
             throw VmException("${ref.code.name}: this variable is read-only")
         }
         when {
-            ref.code.isCharacterData -> {
-                val index = if (ref.code.isArray1D) indices[0] else 0L
-                charaSetInt(ref, index, value)
-            }
+            ref.code.isCharacterData -> charaSetInt(ref, indices, value)
             ref.code.isArray1D -> builtinSetInt1D(ref.code, indices[0], value)
             ref.code.isArray2D -> builtinSetInt2D(ref.code, indices[0], indices[1], value)
             ref.code.isArray3D -> builtinSetInt3D(ref.code, indices[0], indices[1], indices[2], value)
@@ -108,8 +105,9 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
     }
 
     /**
-     * Emuera's `ARRAYSIZE`: [ref]'s dimension lengths, one per dimension
-     * (`RESULT`-style: length, then second/third dimension for 2D/3D).
+     * Emuera's `VarSize` (eraBasic's `VARSIZE`): [ref]'s dimension lengths, one
+     * per dimension, in `RESULT`-style order — length, then the second and third
+     * dimension for 2D/3D. A scalar reports one dimension of length 1.
      */
     fun arraySize(ref: VariableRef, vararg indices: Long): LongArray {
         return when {
@@ -122,8 +120,10 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
     }
 
     /**
-     * Emuera's `ARRAYCLEAR`: every element of [ref]'s array becomes its default
-     * (`0` or `""`); a scalar becomes its default.
+     * Empties [ref]'s array the way Emuera's `SetDefault`/`RESETDATA` does: every
+     * element becomes its default (`0` or `""`), and a scalar becomes its
+     * default. eraBasic has no `ARRAYCLEAR` — EraJVM exposes the same effect for
+     * its own instructions and tests.
      */
     fun arrayClear(ref: VariableRef, vararg indices: Long) {
         require(indices.size == ref.arity) {
@@ -154,7 +154,12 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
         // task 3.8; until then a blank character is added, which games can
         // fill directly with BASE, ABL and the rest.
         val index = store.characters.size
-        store.addCharacter("chara$index", CharacterVariables())
+        val name = "chara$index"
+        val variables = CharacterVariables()
+        // Emuera's CharacterData constructor takes the name from the template
+        // (`CharacterData.cs:100`), so NAME:0 names the new character.
+        variables.name = name
+        store.addCharacter(name, variables)
         return index.toLong()
     }
 
@@ -246,7 +251,7 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
                 val row = rows.getOrElse(readIndex(indices[0], rows.size)) { LongArray(0) }
                 row.getOrElse(readIndex(indices[1], row.size)) { 0L }
             }
-            else -> charVars.intAt(ref.code, 0) // ISASSI, NO: scalars keep their value at index 0
+            else -> charScalarInt(charVars, ref.code) // ISASSI, NO: Emuera's `DataInteger`
         }
     }
 
@@ -262,6 +267,12 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
         }
     }
 
+    private fun charScalarInt(charVars: CharacterVariables, code: VariableCode): Long = when (code) {
+        VariableCode.ISASSI -> charVars.isAssi
+        VariableCode.NO -> charVars.no
+        else -> 0L
+    }
+
     private fun charScalarString(charVars: CharacterVariables, code: VariableCode): String = when (code) {
         VariableCode.NAME -> charVars.name ?: ""
         VariableCode.CALLNAME -> charVars.callName ?: ""
@@ -272,13 +283,23 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
 
     // ---- private: writes ----
 
-    private fun charaSetInt(ref: VariableRef, index: Long, value: Long) {
+    private fun charaSetInt(ref: VariableRef, indices: LongArray, value: Long) {
         val charVars = characterVariables(ref.chara!!)
-        if (ref.code.isArray1D) {
-            charVars.setInt(ref.code, writeIndex(index, charVars.integerLength(ref.code), ref.code.name), value)
-        } else {
-            // ISASSI, NO: scalar character integers
-            charVars.setInt(ref.code, 0, value)
+        when {
+            ref.code.isArray1D ->
+                charVars.setInt(ref.code, writeIndex(indices[0], charVars.integerLength(ref.code), ref.code.name), value)
+            ref.code.isArray2D -> {
+                // CDFLAG: Emuera's `CharaInt2DVariableToken` writes its own 2D array
+                val rows = charVars.integers2D(ref.code)
+                val row = writeIndex(indices[0], rows.size, ref.code.name)
+                rows[row][writeIndex(indices[1], rows[row].size, ref.code.name)] = value
+            }
+            else -> when (ref.code) {
+                // ISASSI, NO: Emuera's `CharaIntVariableToken` keeps scalars in `DataInteger`
+                VariableCode.ISASSI -> charVars.isAssi = value
+                VariableCode.NO -> charVars.no = value
+                else -> {}
+            }
         }
     }
 
@@ -306,8 +327,12 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
                 val rows = charVars.integers2D(ref.code)
                 longArrayOf(rows.size.toLong(), rows.firstOrNull()?.size?.toLong() ?: 0L)
             }
-            ref.isString -> longArrayOf(charVars.stringLength(ref.code).toLong())
-            else -> longArrayOf(charVars.integerLength(ref.code).toLong())
+            ref.code.isArray1D -> if (ref.isString) {
+                longArrayOf(charVars.stringLength(ref.code).toLong()) // CSTR
+            } else {
+                longArrayOf(charVars.integerLength(ref.code).toLong()) // BASE…TCVAR
+            }
+            else -> longArrayOf(1L) // NAME, CALLNAME, NO, ISASSI: scalars, like any other scalar
         }
     }
 

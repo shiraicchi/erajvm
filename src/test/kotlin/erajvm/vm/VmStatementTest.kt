@@ -24,7 +24,7 @@ class VmStatementTest {
         val builder = FunctionBuilder("TEST")
         val flag = builder.cell(0)
         builder.emit(Instruction.Try(builder.labelRef("CATCH"), builder.labelRef("ENDCATCH")))
-        builder.emit(Instruction.Call(builder.const("MISSING"), IntArray(0)))
+        builder.emit(Instruction.Call(builder.const("MISSING"), builder.cell(1), IntArray(0)))
         builder.emit(Instruction.Assign(flag, builder.const(0L)))
         builder.emit(Instruction.Jump(builder.labelRef("ENDCATCH")))
         builder.markLabel("CATCH")
@@ -43,7 +43,7 @@ class VmStatementTest {
         val flag = builder.cell(0)
         val callee = emptyFunction("PRESENT")
         builder.emit(Instruction.Try(builder.labelRef("CATCH"), builder.labelRef("ENDCATCH")))
-        builder.emit(Instruction.Call(builder.const("PRESENT"), IntArray(0)))
+        builder.emit(Instruction.Call(builder.const("PRESENT"), builder.cell(1), IntArray(0)))
         builder.emit(Instruction.Assign(flag, builder.const(0L)))
         builder.emit(Instruction.Catch())
         builder.markLabel("CATCH")
@@ -59,7 +59,7 @@ class VmStatementTest {
     @Test
     fun aMissingFunctionOutsideATryRegionThrows() {
         val builder = FunctionBuilder("TEST")
-        builder.emit(Instruction.Call(builder.const("MISSING"), IntArray(0)))
+        builder.emit(Instruction.Call(builder.const("MISSING"), builder.cell(1), IntArray(0)))
 
         assertFailsWith<FunctionNotFoundException> {
             vm.execute(builder.build(), emptyArray())
@@ -72,7 +72,7 @@ class VmStatementTest {
         val flag = builder.cell(0)
         builder.emit(Instruction.Try(builder.labelRef("OUTER_CATCH"), builder.labelRef("OUTER_END")))
         builder.emit(Instruction.Try(builder.labelRef("INNER_CATCH"), builder.labelRef("INNER_END")))
-        builder.emit(Instruction.Call(builder.const("MISSING"), IntArray(0)))
+        builder.emit(Instruction.Call(builder.const("MISSING"), builder.cell(1), IntArray(0)))
         builder.emit(Instruction.Assign(flag, builder.const(0L)))
         builder.emit(Instruction.Catch())
         builder.markLabel("INNER_CATCH")
@@ -99,12 +99,12 @@ class VmStatementTest {
         // below is therefore the outer region's to catch, as Emuera pairs each
         // TRYC's handler with the block it encloses.
         builder.emit(Instruction.Try(builder.labelRef("INNER_CATCH"), builder.labelRef("INNER_END")))
-        builder.emit(Instruction.Call(builder.const("PRESENT"), IntArray(0)))
+        builder.emit(Instruction.Call(builder.const("PRESENT"), builder.cell(1), IntArray(0)))
         builder.emit(Instruction.Catch())
         builder.markLabel("INNER_CATCH")
         builder.emit(Instruction.Assign(flag, builder.const(1L)))
         builder.markLabel("INNER_END")
-        builder.emit(Instruction.Call(builder.const("MISSING"), IntArray(0)))
+        builder.emit(Instruction.Call(builder.const("MISSING"), builder.cell(1), IntArray(0)))
         builder.emit(Instruction.Assign(flag, builder.const(0L)))
         builder.markLabel("OUTER_CATCH")
         builder.emit(Instruction.Assign(flag, builder.const(2L)))
@@ -114,6 +114,28 @@ class VmStatementTest {
         val execution = Vm(functionTableOf(callee)).executeWithCells(builder.build(), emptyArray())
 
         assertEquals(2L, execution.cells[0])
+    }
+
+    @Test
+    fun callInsideTryThatSucceedsSkipsTheCatchAndUsesTheReturnValue() {
+        val builder = FunctionBuilder("TEST")
+        val flag = builder.cell(0)
+        val resultCell = builder.cell(1)
+        val callee = FunctionBuilder("CALLEE")
+        callee.emit(Instruction.Return(callee.const(7L)))
+        builder.emit(Instruction.Try(builder.labelRef("CATCH"), builder.labelRef("ENDCATCH")))
+        builder.emit(Instruction.Call(builder.const("CALLEE"), resultCell, IntArray(0)))
+        builder.emit(Instruction.Assign(flag, builder.const(0L)))
+        builder.emit(Instruction.Jump(builder.labelRef("ENDCATCH")))
+        builder.markLabel("CATCH")
+        builder.emit(Instruction.Assign(flag, builder.const(1L)))
+        builder.markLabel("ENDCATCH")
+        builder.emit(Instruction.Assign(builder.cell(2), builder.const(0L)))
+
+        val execution = Vm(functionTableOf(callee.build())).executeWithCells(builder.build(), emptyArray())
+
+        assertEquals(0L, execution.cells[0])
+        assertEquals(7L, execution.cells[1])
     }
 
     @Test
@@ -295,7 +317,7 @@ class VmStatementTest {
         val callee = quittingFunction("QUITTER")
         val builder = FunctionBuilder("TEST")
         val flag = builder.cell(0)
-        builder.emit(Instruction.Call(builder.const("QUITTER"), IntArray(0)))
+        builder.emit(Instruction.Call(builder.const("QUITTER"), builder.cell(1), IntArray(0)))
         builder.emit(Instruction.Assign(flag, builder.const(1L)))
 
         val execution = Vm(functionTableOf(callee)).executeWithCells(builder.build(), emptyArray())

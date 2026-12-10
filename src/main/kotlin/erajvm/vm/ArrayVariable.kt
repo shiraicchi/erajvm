@@ -53,6 +53,22 @@ class ArrayVariable(
         }
         require(!(isConst && lengths.size > 1)) { "$name: a const cannot be an array" }
         require(!(isCharaData && lengths.size > 2)) { "$name: a character variable is at most 3D" }
+        require(defaultInts == null || defaultInts.size <= total) {
+            "$name: ${defaultInts?.size} initial values for $total elements"
+        }
+        require(defaultStrings == null || defaultStrings.size <= total) {
+            "$name: ${defaultStrings?.size} initial values for $total elements"
+        }
+        // Emuera reads initial values only from a plain 1D declaration: a
+        // multidim, REF or CHARADATA declaration with `= values` is rejected at
+        // parse time, and a CONST has to name every element.
+        require(lengths.size == 1 && !isReference && !isCharaData || (defaultInts == null && defaultStrings == null)) {
+            "$name: only a 1D variable can be given initial values"
+        }
+        if (isConst) {
+            val given = defaultInts?.size ?: defaultStrings?.size ?: 0
+            require(given == total) { "$name: a const must give all $total elements a value, not $given" }
+        }
     }
 
     /** One length per dimension, copied so a later edit cannot change the array. */
@@ -64,8 +80,8 @@ class ArrayVariable(
     /** Every element, flat — the storage's length. */
     val totalSize: Int = this.lengths.reduce(Int::times)
 
-    private val defaultInts: LongArray? = defaultInts?.takeIf { it.isNotEmpty() }
-    private val defaultStrings: Array<String?>? = defaultStrings?.takeIf { it.isNotEmpty() }
+    private val declaredInts: LongArray? = defaultInts?.takeIf { it.isNotEmpty() }
+    private val declaredStrings: Array<String?>? = defaultStrings?.takeIf { it.isNotEmpty() }
 
     /** The integer elements, empty when [isString]. */
     val data: LongArray = if (isString) LongArray(0) else LongArray(totalSize)
@@ -132,10 +148,10 @@ class ArrayVariable(
     fun setDefault() {
         if (isString) {
             strings.fill(null)
-            defaultStrings?.copyInto(strings)
+            declaredStrings?.copyInto(strings)
         } else {
             data.fill(0L)
-            defaultInts?.copyInto(data)
+            declaredInts?.copyInto(data)
         }
     }
 

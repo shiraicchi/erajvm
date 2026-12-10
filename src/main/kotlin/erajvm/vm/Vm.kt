@@ -99,10 +99,40 @@ class Execution(
 class Vm(
     private val functions: FunctionTable = FunctionTable { null },
     private val console: ConsoleOutput = ConsoleOutput { _, _ -> },
-    private val save: SaveWrite = SaveWrite { _, _ -> },
-    private val load: SaveRead = SaveRead { null },
+    internal val save: SaveWrite = SaveWrite { _, _ -> },
+    internal val load: SaveRead = SaveRead { null },
     private val evaluator: VariableEvaluator = VariableEvaluator(),
+    private val maxCallStackDepth: Int = 1000,
 ) {
+    /** The event scheduler: #PRI/#LATER/#SINGLE/#ONLY registrations (task 4.5). */
+    val eventScheduler = EventScheduler()
+
+    /** The executions produced by the most recent [triggerEvent], in run order (task 4.6). */
+    val lastEventExecutions = mutableListOf<Execution>()
+    /**
+     * Registers [function] as an event handler for [functionName], so that
+     * [triggerEvent] runs it with the EventScheduler's priority/single/only
+     * semantics (task 4.6). The handler executes [function] through this VM and
+     * records its [Execution] in [lastEventExecutions].
+     */
+    fun registerEvent(
+        functionName: String,
+        triggerId: Any? = functionName,
+        priority: Int = EventScheduler.NORMAL,
+        single: Boolean = false,
+        only: Boolean = false,
+        function: CompiledFunction,
+    ) {
+        eventScheduler.register(functionName, triggerId, priority, single, only) {
+            lastEventExecutions += executeWithCells(function, emptyArray())
+        }
+    }
+
+    /** Triggers every event handler registered for [functionName] (task 4.6). */
+    fun triggerEvent(functionName: String) {
+        eventScheduler.trigger(functionName)
+    }
+
     /**
      * Runs [function] to its end and returns the value it ended with.
      *
@@ -136,6 +166,11 @@ class Vm(
                 }
                 val caller = stack.removeLast()
                 caller.ip = frame.returnTarget ?: caller.ip
+                // A function that runs off its end is an implicit RETURN 0 (task 2.10),
+                // so propagate that into the caller's CALL target cell too (task 4.4).
+                lastReturnValue = RETURNED_NOTHING
+                caller.returnTargetCell?.let { caller.localVars[it] = RETURNED_NOTHING }
+                caller.returnTargetCell = null
                 frame = caller
                 continue
             }
@@ -225,6 +260,15 @@ class Vm(
                         val argValues = Array(instr.args.size) {
                             evalOperand(pool, instr.args[it], cells, functionName)
                         }
+                        // Remember where the callee's return value goes in this frame
+                        // once control comes back (task 4.4).
+                        frame.returnTargetCell = cellIndex(pool, instr.target, functionName)
+                        // Enforce the max call stack depth: pushing this frame would
+                        // make stack.size + 2 active frames, which exceeds the limit
+                        // exactly when stack.size + 1 >= maxCallStackDepth.
+                        if (stack.size + 1 >= maxCallStackDepth) {
+                            throw StackOverflowError("call stack depth $maxCallStackDepth exceeded")
+                        }
                         stack.addLast(frame)
                         frame = newFrame(callee, argValues, returnTarget = frame.ip + recordLength)
                     }
@@ -238,6 +282,10 @@ class Vm(
                         frame = stack.removeLast()
                         frame.ip = returned.returnTarget ?: frame.ip
                         lastReturnValue = value
+                        // Propagate the return value into the caller's CALL target cell
+                        // (task 4.4 — RETURN value propagation to the expression stack).
+                        frame.returnTargetCell?.let { frame.localVars[it] = value }
+                        frame.returnTargetCell = null
                     }
 
                     is Instruction.Try -> {
@@ -366,9 +414,10 @@ class Vm(
 
     private fun newFrame(function: CompiledFunction, args: Array<Any>, returnTarget: Int?): CallFrame {
         val cells = arrayOfNulls<Any>(function.operands.cellCount)
-        // Arguments bind to the callee's leading cells — where the callee's
-        // parameters live; the variable system's ARG/LOCAL_ variables attach
-        // to this convention in task 4.3.
+        // Arguments bind to the callee's leading cells: ARG_1 lands in cell 0,
+        // ARG_2 in cell 1, and so on, with LOCAL_1 starting right after the last
+        // argument (see CallFrame.cellIndexForVariable). Each frame owns its own
+        // cells, so LOCAL_ is isolated per call — including across recursion.
         args.forEachIndexed { index, value -> if (index < cells.size) cells[index] = value }
         return CallFrame(function, 0, cells, returnTarget, args)
     }
