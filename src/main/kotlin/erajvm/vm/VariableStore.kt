@@ -25,6 +25,11 @@ class VariableStore(
     /** What every newly added character's arrays are sized with. */
     val characterSizes: CharacterArraySizes = characterSizes
 
+    /** The current game state code, as exposed to scripts via SYSTEM.STATE.
+     *  Defaults to NORMAL (0xFFFF); the GameFlowManager updates it on
+     *  every state transition (task 2.4). */
+    var currentGameState: Int = 0xFFFF
+
     /** Emuera's `dataIntegerArray`: the 1D integer groups, FLAG first by index. */
     val dataIntegerArray: Array<LongArray> =
         Array(COUNT_INTEGER_ARRAY) { LongArray(sizes.intArray[it]) }

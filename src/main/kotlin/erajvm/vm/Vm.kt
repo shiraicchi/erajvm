@@ -48,6 +48,40 @@ fun interface ConsoleOutput {
     fun write(kind: ConsoleWrite, values: Array<Any>)
 }
 
+/** What kind of input the VM is waiting for (task 7.2). */
+enum class VmInputType {
+    LINE,      // INPUT — a line of text
+    TIMED,     // TINPUT — a line of text with a timeout
+    ONEKEY,    // ONEINPUT — a single key code
+    MENU,      // MENUINPUT — a button id
+    NUMBER,    // NUMINPUT — a number in a range
+}
+
+/** A VM-level input request — the frontend translates this into the concrete
+ *  [erajvm.frontend.input_handler.InputRequest] subtype and hands it to
+ *  [erajvm.frontend.InputManager]. */
+data class VmInputRequest(
+    val type: VmInputType,
+    /** Prompt text shown to the user (LINE / TIMED). */
+    val prompt: String = "",
+    /** Time limit in seconds (TIMED). Negative = no timeout. */
+    val timeoutSeconds: Float = -1f,
+    /** Inclusive minimum (NUMBER). */
+    val min: Long = Long.MIN_VALUE,
+    /** Inclusive maximum (NUMBER). */
+    val max: Long = Long.MAX_VALUE,
+)
+
+/**
+ * The VM's input seam (task 7.2). The VM calls this when it reaches an input
+ * instruction; the implementation blocks until the user provides input, then
+ * returns the result. The frontend implementation delegates to [InputManager].
+ */
+fun interface InputProvider {
+    /** Requests input and blocks until the result is available. */
+    fun requestInput(request: VmInputRequest): Any?
+}
+
 /**
  * The save-format seam for SAVEDATA (task 2.13): Emuera writes its packet
  * through `VariableEvaluator.SaveTo`; the byte format itself is group 7's, so
@@ -101,7 +135,9 @@ class Vm(
     private val console: ConsoleOutput = ConsoleOutput { _, _ -> },
     internal val save: SaveWrite = SaveWrite { _, _ -> },
     internal val load: SaveRead = SaveRead { null },
-    private val evaluator: VariableEvaluator = VariableEvaluator(),
+    private val input: InputProvider = InputProvider { null },
+    internal val store: VariableStore = VariableStore(),
+    private val evaluator: VariableEvaluator = VariableEvaluator(store),
     private val maxCallStackDepth: Int = 1000,
 ) {
     /** The event scheduler: #PRI/#LATER/#SINGLE/#ONLY registrations (task 4.5). */
@@ -333,6 +369,52 @@ class Vm(
                             ConsoleWrite.HTML,
                             arrayOf(evalOperand(pool, instr.text, cells, functionName)),
                         )
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Input -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        val prompt = evalOperand(pool, instr.prompt, cells, functionName) as? String ?: ""
+                        val result = input.requestInput(VmInputRequest(VmInputType.LINE, prompt = prompt))
+                        cells[target] = result
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.TInput -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        val prompt = evalOperand(pool, instr.prompt, cells, functionName) as? String ?: ""
+                        val timeout = evalOperand(pool, instr.timeout, cells, functionName)
+                        val timeoutSeconds = when (timeout) {
+                            is Number -> timeout.toFloat()
+                            else -> -1f
+                        }
+                        val result = input.requestInput(VmInputRequest(VmInputType.TIMED, prompt = prompt, timeoutSeconds = timeoutSeconds))
+                        cells[target] = result
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.OneInput -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        val result = input.requestInput(VmInputRequest(VmInputType.ONEKEY))
+                        cells[target] = result
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.MenuInput -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        val result = input.requestInput(VmInputRequest(VmInputType.MENU))
+                        cells[target] = result
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.NumInput -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        val min = evalOperand(pool, instr.min, cells, functionName)
+                        val max = evalOperand(pool, instr.max, cells, functionName)
+                        val minLong = when (min) { is Number -> min.toLong() else -> Long.MIN_VALUE }
+                        val maxLong = when (max) { is Number -> max.toLong() else -> Long.MAX_VALUE }
+                        val result = input.requestInput(VmInputRequest(VmInputType.NUMBER, min = minLong, max = maxLong))
+                        cells[target] = result
                         frame.ip += recordLength
                     }
 

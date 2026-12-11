@@ -1,0 +1,4 @@
+ID,FileName,Type,Width,Height
+1,chara.png,sprite,64,64
+2,background.png,background,800,600
+3,item.png,sprite

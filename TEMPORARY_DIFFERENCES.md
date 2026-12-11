@@ -35,6 +35,7 @@ missing for the spec's THEN clause, and which later task closes it.
 | 9.1 | Not started — `openspec/changes/parser-loader/tasks.md` marks 9.1 `[ ]`. | Running `sample/ERB/TEST.ERB` needs the ERB loader (Section 6 done), `CALL CHECK`/`CALL CHECKS` dispatch, and a frontend that can print `OK`/`NG`; no `main` entry point or console model exists yet. | console/frontend change with a runnable entry point |
 | 9.2 | Not started — `openspec/changes/parser-loader/tasks.md` marks 9.2 `[ ]`. | Running `compat/ERB/SYSTEM.ERB` needs the same executable pipeline as 9.1 plus its label/function resolution; no consumer can execute it and report `OK`/`NG` or the final `=== A checks; B passed, C failed ===` line. | console/frontend change with a runnable entry point |
 | 9.3 | Not started — `openspec/changes/parser-loader/tasks.md` marks 9.3 `[ ]`. | Cross-checking label dictionary, array IDs, constant tables vs Emuera requires a working ERB load+execute pass (9.1/9.2) and comparison code against `references/emuera-em` `LabelDictionary.cs`/`ConstantData.cs`. | console/frontend change with a runnable entry point |
+| config 6.3 | Config `reload()` + observer diff/notify implemented and tested in ConfigTest; no settings UI stub exists to consume reload notifications | Settings window / settings UI rendering does not exist; it belongs to the console-frontend change which is not yet started | console-frontend change (settings-window task) |
 
 ## Rules for keeping this honest
 

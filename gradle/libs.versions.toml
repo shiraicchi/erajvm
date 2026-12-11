@@ -3,9 +3,15 @@
 
 [versions]
 junit-jupiter-engine = "6.0.1"
+libgdx = "1.14.1"
 
 [libraries]
 junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine", version.ref = "junit-jupiter-engine" }
+libgdx-core = { module = "com.badlogicgames.gdx:gdx", version.ref = "libgdx" }
+libgdx-backend-headless = { module = "com.badlogicgames.gdx:gdx-backend-headless", version.ref = "libgdx" }
+libgdx-freetype = { module = "com.badlogicgames.gdx:gdx-freetype", version.ref = "libgdx" }
+libgdx-backend-lwjgl3 = { module = "com.badlogicgames.gdx:gdx-backend-lwjgl3", version.ref = "libgdx" }
+libgdx-box2d = { module = "com.badlogicgames.gdx:gdx-box2d", version.ref = "libgdx" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version = "2.4.21" }

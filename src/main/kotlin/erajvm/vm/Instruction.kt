@@ -33,6 +33,26 @@ enum class Opcode {
     QUIT,
     CHARA_ADD,
     CHARA_DEL,
+    /**
+     * INPUT target, prompt — line input into [target] (task 7.2).
+     */
+    INPUT,
+    /**
+     * TINPUT target, prompt, timeout — timed line input (task 7.2).
+     */
+    TINPUT,
+    /**
+     * ONEINPUT target — one-key input (task 7.2).
+     */
+    ONEINPUT,
+    /**
+     * MENUINPUT target — menu/button input (task 7.2).
+     */
+    MENUINPUT,
+    /**
+     * NUMINPUT target, min, max — numeric input (task 7.2).
+     */
+    NUMINPUT,
 }
 
 /**
@@ -179,6 +199,31 @@ sealed class Instruction {
     class CharaDel(val args: IntArray) : Instruction() {
         override val opcode = Opcode.CHARA_DEL
     }
+
+    /** INPUT target, prompt — Emuera's `INPUT_Instruction` (task 7.2). */
+    class Input(val target: Int, val prompt: Int) : Instruction() {
+        override val opcode = Opcode.INPUT
+    }
+
+    /** TINPUT target, prompt, timeout — Emuera's `TINPUT_Instruction` (task 7.2). */
+    class TInput(val target: Int, val prompt: Int, val timeout: Int) : Instruction() {
+        override val opcode = Opcode.TINPUT
+    }
+
+    /** ONEINPUT target — Emuera's `ONEINPUT_Instruction` (task 7.2). */
+    class OneInput(val target: Int) : Instruction() {
+        override val opcode = Opcode.ONEINPUT
+    }
+
+    /** MENUINPUT target — Emuera's menu/button input (task 7.2). */
+    class MenuInput(val target: Int) : Instruction() {
+        override val opcode = Opcode.MENUINPUT
+    }
+
+    /** NUMINPUT target, min, max — Emuera's `NUMINPUT_Instruction` (task 7.2). */
+    class NumInput(val target: Int, val min: Int, val max: Int) : Instruction() {
+        override val opcode = Opcode.NUMINPUT
+    }
 }
 
 /**
@@ -215,6 +260,11 @@ object Codec {
             is Instruction.Quit -> IntArray(0)
             is Instruction.CharaAdd -> instr.args
             is Instruction.CharaDel -> instr.args
+            is Instruction.Input -> intArrayOf(instr.target, instr.prompt)
+            is Instruction.TInput -> intArrayOf(instr.target, instr.prompt, instr.timeout)
+            is Instruction.OneInput -> intArrayOf(instr.target)
+            is Instruction.MenuInput -> intArrayOf(instr.target)
+            is Instruction.NumInput -> intArrayOf(instr.target, instr.min, instr.max)
         }
         require(operands.size <= OPERAND_COUNT_MASK) {
             "instruction with ${operands.size} operands exceeds the codec limit"
@@ -253,6 +303,11 @@ object Codec {
             Opcode.QUIT -> Instruction.Quit()
             Opcode.CHARA_ADD -> Instruction.CharaAdd(operands)
             Opcode.CHARA_DEL -> Instruction.CharaDel(operands)
+            Opcode.INPUT -> Instruction.Input(operands[0], operands[1])
+            Opcode.TINPUT -> Instruction.TInput(operands[0], operands[1], operands[2])
+            Opcode.ONEINPUT -> Instruction.OneInput(operands[0])
+            Opcode.MENUINPUT -> Instruction.MenuInput(operands[0])
+            Opcode.NUMINPUT -> Instruction.NumInput(operands[0], operands[1], operands[2])
         }
     }
 }

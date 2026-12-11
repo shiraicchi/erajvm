@@ -234,6 +234,7 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
 
     private fun calcInt(ref: VariableRef): Long = when (ref.code) {
         VariableCode.CHARANUM -> store.characters.size.toLong()
+        VariableCode.STATE -> store.currentGameState.toLong()
         VariableCode.__INT_MAX__ -> Long.MAX_VALUE
         VariableCode.__INT_MIN__ -> Long.MIN_VALUE
         // RAND needs the RNG (task 5); GAMEBASE_*, LASTLOAD_*, __LINE__ and

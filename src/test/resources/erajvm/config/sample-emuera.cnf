@@ -1,0 +1,35 @@
+; Sample Emuera-style config file (EMUERA.CNF equivalent)
+; Section headers are recognized but not stored
+[System]
+; Japanese key names (Emuera matches Name/Text/EngText)
+ウィンドウ幅:1024
+ウィンドウ高さ:768
+フォント名:ＭＳ ゴシック
+フォントサイズ:18
+描画インターフェース:TEXTRENDERER
+オートセーブを行なう:YES
+フレーム毎秒:60
+履歴ログの行数:5000
+無限ループ警告までのミリ秒数:10000
+
+; English key names are also recognized
+WindowX:800
+WindowY:600
+AutoSave:false
+TextDrawingMode:GRAPHICS
+
+; Values may contain colons (first colon splits)
+TextEditor:C:\tools\editor.exe
+
+; Trailing backslash continues the value on the next line
+ReplaceContinuationBR:hello \
+world
+
+; Blank lines and comments are skipped
+IgnoreCase:true
+
+[Section]
+; Section header mid-file is ignored
+
+; Key without colon → skipped
+ThisLineHasNoColon
