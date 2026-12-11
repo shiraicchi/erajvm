@@ -53,6 +53,54 @@ enum class Opcode {
      * NUMINPUT target, min, max — numeric input (task 7.2).
      */
     NUMINPUT,
+
+    // ---- Expression operators (section 4) ----
+    /** ADD target, left, right — integer add or string concat (task 4.2). */
+    ADD,
+    /** SUB target, left, right — integer subtract. */
+    SUB,
+    /** MUL target, left, right — integer multiply. */
+    MUL,
+    /** DIV target, left, right — integer division (truncates toward zero). */
+    DIV,
+    /** MOD target, left, right — integer remainder. */
+    MOD,
+    /** POW target, left, right — integer power. */
+    POW,
+    /** EQ target, left, right — equal, result 1/0. */
+    EQ,
+    /** NE target, left, right — not equal, result 1/0. */
+    NE,
+    /** LT target, left, right — less than, result 1/0. */
+    LT,
+    /** GT target, left, right — greater than, result 1/0. */
+    GT,
+    /** LE target, left, right — less or equal, result 1/0. */
+    LE,
+    /** GE target, left, right — greater or equal, result 1/0. */
+    GE,
+    /** BAND target, left, right — bitwise and. */
+    BAND,
+    /** BOR target, left, right — bitwise or. */
+    BOR,
+    /** BXOR target, left, right — bitwise xor. */
+    BXOR,
+    /** LSH target, left, right — shift left. */
+    LSH,
+    /** RSH target, left, right — shift right. */
+    RSH,
+    /** NEG target, operand — unary minus. */
+    NEG,
+    /** NOT target, operand — logical not, result 1/0. */
+    NOT,
+    /** BNOT target, operand — bitwise not. */
+    BNOT,
+    /** LoadVar target, varRef — read a variable into a cell (task 4.5/4.6/4.7). */
+    LOAD_VAR,
+    /** StoreVar varRef, value — write a cell into a variable (task 5.2). */
+    STORE_VAR,
+    /** CallBuiltin target, functionCode, args… — call a built-in function (task 4.4). */
+    CALL_BUILTIN,
 }
 
 /**
@@ -224,6 +272,101 @@ sealed class Instruction {
     class NumInput(val target: Int, val min: Int, val max: Int) : Instruction() {
         override val opcode = Opcode.NUMINPUT
     }
+
+    // ---- Expression operators (section 4) ----
+
+    /** ADD target, left, right — integer add or string concat. */
+    class Add(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.ADD
+    }
+    /** SUB target, left, right — integer subtract. */
+    class Sub(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.SUB
+    }
+    /** MUL target, left, right — integer multiply. */
+    class Mul(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.MUL
+    }
+    /** DIV target, left, right — integer division. */
+    class Div(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.DIV
+    }
+    /** MOD target, left, right — integer remainder. */
+    class Mod(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.MOD
+    }
+    /** POW target, left, right — integer power. */
+    class Pow(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.POW
+    }
+    /** EQ target, left, right — equal, result 1/0. */
+    class Eq(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.EQ
+    }
+    /** NE target, left, right — not equal, result 1/0. */
+    class Ne(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.NE
+    }
+    /** LT target, left, right — less than, result 1/0. */
+    class Lt(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.LT
+    }
+    /** GT target, left, right — greater than, result 1/0. */
+    class Gt(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.GT
+    }
+    /** LE target, left, right — less or equal, result 1/0. */
+    class Le(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.LE
+    }
+    /** GE target, left, right — greater or equal, result 1/0. */
+    class Ge(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.GE
+    }
+    /** BAND target, left, right — bitwise and. */
+    class Band(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.BAND
+    }
+    /** BOR target, left, right — bitwise or. */
+    class Bor(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.BOR
+    }
+    /** BXOR target, left, right — bitwise xor. */
+    class Bxor(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.BXOR
+    }
+    /** LSH target, left, right — shift left. */
+    class Lsh(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.LSH
+    }
+    /** RSH target, left, right — shift right. */
+    class Rsh(val target: Int, val left: Int, val right: Int) : Instruction() {
+        override val opcode = Opcode.RSH
+    }
+    /** NEG target, operand — unary minus. */
+    class Neg(val target: Int, val operand: Int) : Instruction() {
+        override val opcode = Opcode.NEG
+    }
+    /** NOT target, operand — logical not, result 1/0. */
+    class Not(val target: Int, val operand: Int) : Instruction() {
+        override val opcode = Opcode.NOT
+    }
+    /** BNOT target, operand — bitwise not. */
+    class Bnot(val target: Int, val operand: Int) : Instruction() {
+        override val opcode = Opcode.BNOT
+    }
+    /** LoadVar target, varRef — read a variable into a cell. */
+    class LoadVar(val target: Int, val varRef: Int) : Instruction() {
+        override val opcode = Opcode.LOAD_VAR
+    }
+    /** StoreVar varRef, value — write a cell into a variable. */
+    class StoreVar(val varRef: Int, val value: Int) : Instruction() {
+        override val opcode = Opcode.STORE_VAR
+    }
+    /** CallBuiltin target, functionCode, args… — call a built-in function. */
+    class CallBuiltin(val target: Int, val functionCode: Int, val args: IntArray) : Instruction() {
+        override val opcode = Opcode.CALL_BUILTIN
+    }
 }
 
 /**
@@ -265,6 +408,30 @@ object Codec {
             is Instruction.OneInput -> intArrayOf(instr.target)
             is Instruction.MenuInput -> intArrayOf(instr.target)
             is Instruction.NumInput -> intArrayOf(instr.target, instr.min, instr.max)
+            // Expression operators (section 4)
+            is Instruction.Add -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Sub -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Mul -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Div -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Mod -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Pow -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Eq -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Ne -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Lt -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Gt -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Le -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Ge -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Band -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Bor -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Bxor -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Lsh -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Rsh -> intArrayOf(instr.target, instr.left, instr.right)
+            is Instruction.Neg -> intArrayOf(instr.target, instr.operand)
+            is Instruction.Not -> intArrayOf(instr.target, instr.operand)
+            is Instruction.Bnot -> intArrayOf(instr.target, instr.operand)
+            is Instruction.LoadVar -> intArrayOf(instr.target, instr.varRef)
+            is Instruction.StoreVar -> intArrayOf(instr.varRef, instr.value)
+            is Instruction.CallBuiltin -> intArrayOf(instr.target, instr.functionCode, *instr.args)
         }
         require(operands.size <= OPERAND_COUNT_MASK) {
             "instruction with ${operands.size} operands exceeds the codec limit"
@@ -308,6 +475,32 @@ object Codec {
             Opcode.ONEINPUT -> Instruction.OneInput(operands[0])
             Opcode.MENUINPUT -> Instruction.MenuInput(operands[0])
             Opcode.NUMINPUT -> Instruction.NumInput(operands[0], operands[1], operands[2])
+            // Expression operators (section 4)
+            Opcode.ADD -> Instruction.Add(operands[0], operands[1], operands[2])
+            Opcode.SUB -> Instruction.Sub(operands[0], operands[1], operands[2])
+            Opcode.MUL -> Instruction.Mul(operands[0], operands[1], operands[2])
+            Opcode.DIV -> Instruction.Div(operands[0], operands[1], operands[2])
+            Opcode.MOD -> Instruction.Mod(operands[0], operands[1], operands[2])
+            Opcode.POW -> Instruction.Pow(operands[0], operands[1], operands[2])
+            Opcode.EQ -> Instruction.Eq(operands[0], operands[1], operands[2])
+            Opcode.NE -> Instruction.Ne(operands[0], operands[1], operands[2])
+            Opcode.LT -> Instruction.Lt(operands[0], operands[1], operands[2])
+            Opcode.GT -> Instruction.Gt(operands[0], operands[1], operands[2])
+            Opcode.LE -> Instruction.Le(operands[0], operands[1], operands[2])
+            Opcode.GE -> Instruction.Ge(operands[0], operands[1], operands[2])
+            Opcode.BAND -> Instruction.Band(operands[0], operands[1], operands[2])
+            Opcode.BOR -> Instruction.Bor(operands[0], operands[1], operands[2])
+            Opcode.BXOR -> Instruction.Bxor(operands[0], operands[1], operands[2])
+            Opcode.LSH -> Instruction.Lsh(operands[0], operands[1], operands[2])
+            Opcode.RSH -> Instruction.Rsh(operands[0], operands[1], operands[2])
+            Opcode.NEG -> Instruction.Neg(operands[0], operands[1])
+            Opcode.NOT -> Instruction.Not(operands[0], operands[1])
+            Opcode.BNOT -> Instruction.Bnot(operands[0], operands[1])
+            Opcode.LOAD_VAR -> Instruction.LoadVar(operands[0], operands[1])
+            Opcode.STORE_VAR -> Instruction.StoreVar(operands[0], operands[1])
+            Opcode.CALL_BUILTIN -> Instruction.CallBuiltin(
+                operands[0], operands[1], operands.copyOfRange(2, operands.size),
+            )
         }
     }
 }

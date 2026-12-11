@@ -29,11 +29,26 @@ data class IntLiteral(val value: Long, override val pos: SourcePosition) : Liter
 /** A string literal (`"hello"`). */
 data class StrLiteral(val value: String, override val pos: SourcePosition) : Literal
 
-/** A simple variable reference (`A`, `MONEY`, `TARGET`). */
-data class VarRef(val name: String, override val pos: SourcePosition) : ExprAst
+/**
+ * A simple variable reference (`A`, `MONEY`, `TARGET`).
+ *
+ * [scope] is Emuera's `VAR@FUNCNAME` name operand (`LOCAL@EVENTFIRST`),
+ * naming the function whose instance of a function-scoped variable is meant;
+ * null when the source didn't write one.
+ */
+data class VarRef(
+    val name: String,
+    override val pos: SourcePosition,
+    val scope: String? = null,
+) : ExprAst
 
 /** An array reference with `:index` chains (`FLAG:0`, `DA:0:1`). */
-data class ArrayRef(val name: String, val indices: List<ExprAst>, override val pos: SourcePosition) : ExprAst
+data class ArrayRef(
+    val name: String,
+    val indices: List<ExprAst>,
+    override val pos: SourcePosition,
+    val scope: String? = null,
+) : ExprAst
 
 /** A character-data variable (`ABL` of a given chara, expressed as an array ref). */
 data class CharaVarRef(val chara: ExprAst, val variable: String, override val pos: SourcePosition) : ExprAst

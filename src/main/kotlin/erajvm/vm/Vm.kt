@@ -1,6 +1,9 @@
 package erajvm.vm
 
+import erajvm.vm.compiler.builtinDispatcher
+import erajvm.vm.compiler.FunctionCode
 import java.time.LocalDateTime
+import kotlin.math.pow
 
 /**
  * EraJVM's core VM: executes compiled eraBasic functions with Emuera.EM
@@ -11,7 +14,7 @@ import java.time.LocalDateTime
  */
 
 /** A VM-level error — what TRY/CATCH will catch (task 2.11). */
-open class VmException(message: String) : RuntimeException(message)
+open class VmException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 /**
  * The one error TRY/CATCH catches: the function a CALL named is missing, as
@@ -184,7 +187,8 @@ class Vm(
      * PRINT (2.12) give scripts a way to observe their own state.
      */
     internal fun executeWithCells(function: CompiledFunction, args: Array<Any>): Execution {
-        var frame = newFrame(function, args, returnTarget = null)
+        if (args.isNotEmpty()) bindArguments(function, args, function.name)
+        var frame = newFrame(function, returnTarget = null)
         val topFrame = frame
         val stack = ArrayDeque<CallFrame>()
         var lastReturnValue: Any? = null
@@ -306,7 +310,8 @@ class Vm(
                             throw StackOverflowError("call stack depth $maxCallStackDepth exceeded")
                         }
                         stack.addLast(frame)
-                        frame = newFrame(callee, argValues, returnTarget = frame.ip + recordLength)
+                        bindArguments(callee, argValues, functionName)
+                        frame = newFrame(callee, returnTarget = frame.ip + recordLength)
                     }
 
                     is Instruction.Return -> {
@@ -482,6 +487,201 @@ class Vm(
                         frame.ip += recordLength
                     }
 
+                    // ---- Expression operators (section 4) ----
+
+                    is Instruction.Add -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] = addValues(
+                            evalOperand(pool, instr.left, cells, functionName),
+                            evalOperand(pool, instr.right, cells, functionName),
+                        )
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Sub -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] =
+                            intValue(evalOperand(pool, instr.left, cells, functionName), "$functionName: SUB left") -
+                            intValue(evalOperand(pool, instr.right, cells, functionName), "$functionName: SUB right")
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Mul -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] =
+                            intValue(evalOperand(pool, instr.left, cells, functionName), "$functionName: MUL left") *
+                            intValue(evalOperand(pool, instr.right, cells, functionName), "$functionName: MUL right")
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Div -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        val a = intValue(evalOperand(pool, instr.left, cells, functionName), "$functionName: DIV left")
+                        val b = intValue(evalOperand(pool, instr.right, cells, functionName), "$functionName: DIV right")
+                        if (b == 0L) throw VmException("$functionName: division by zero")
+                        cells[target] = a / b
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Mod -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        val a = intValue(evalOperand(pool, instr.left, cells, functionName), "$functionName: MOD left")
+                        val b = intValue(evalOperand(pool, instr.right, cells, functionName), "$functionName: MOD right")
+                        if (b == 0L) throw VmException("$functionName: remainder by zero")
+                        cells[target] = a % b
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Pow -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        val a = intValue(evalOperand(pool, instr.left, cells, functionName), "$functionName: POW left")
+                        val b = intValue(evalOperand(pool, instr.right, cells, functionName), "$functionName: POW right")
+                        cells[target] = a.toDouble().pow(b.toDouble()).toLong()
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Eq -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] = if (compareValues(
+                            evalOperand(pool, instr.left, cells, functionName),
+                            evalOperand(pool, instr.right, cells, functionName),
+                        ) == 0) 1L else 0L
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Ne -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] = if (compareValues(
+                            evalOperand(pool, instr.left, cells, functionName),
+                            evalOperand(pool, instr.right, cells, functionName),
+                        ) != 0) 1L else 0L
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Lt -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] = if (compareValues(
+                            evalOperand(pool, instr.left, cells, functionName),
+                            evalOperand(pool, instr.right, cells, functionName),
+                        ) < 0) 1L else 0L
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Gt -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] = if (compareValues(
+                            evalOperand(pool, instr.left, cells, functionName),
+                            evalOperand(pool, instr.right, cells, functionName),
+                        ) > 0) 1L else 0L
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Le -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] = if (compareValues(
+                            evalOperand(pool, instr.left, cells, functionName),
+                            evalOperand(pool, instr.right, cells, functionName),
+                        ) <= 0) 1L else 0L
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Ge -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] = if (compareValues(
+                            evalOperand(pool, instr.left, cells, functionName),
+                            evalOperand(pool, instr.right, cells, functionName),
+                        ) >= 0) 1L else 0L
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Band -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] =
+                            intValue(evalOperand(pool, instr.left, cells, functionName), "$functionName: BAND left") and
+                            intValue(evalOperand(pool, instr.right, cells, functionName), "$functionName: BAND right")
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Bor -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] =
+                            intValue(evalOperand(pool, instr.left, cells, functionName), "$functionName: BOR left") or
+                            intValue(evalOperand(pool, instr.right, cells, functionName), "$functionName: BOR right")
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Bxor -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] =
+                            intValue(evalOperand(pool, instr.left, cells, functionName), "$functionName: BXOR left") xor
+                            intValue(evalOperand(pool, instr.right, cells, functionName), "$functionName: BXOR right")
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Lsh -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        val a = intValue(evalOperand(pool, instr.left, cells, functionName), "$functionName: LSH left")
+                        val b = intValue(evalOperand(pool, instr.right, cells, functionName), "$functionName: LSH right")
+                        cells[target] = a.shl(b.toInt())
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Rsh -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        val a = intValue(evalOperand(pool, instr.left, cells, functionName), "$functionName: RSH left")
+                        val b = intValue(evalOperand(pool, instr.right, cells, functionName), "$functionName: RSH right")
+                        cells[target] = a.shr(b.toInt())
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Neg -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] = -intValue(evalOperand(pool, instr.operand, cells, functionName), "$functionName: NEG")
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Not -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] = if (truthy(evalOperand(pool, instr.operand, cells, functionName))) 0L else 1L
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.Bnot -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        cells[target] = intValue(evalOperand(pool, instr.operand, cells, functionName), "$functionName: BNOT").inv()
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.LoadVar -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        val operand = pool[instr.varRef]
+                        val vref = if (operand is Operand.VarRef) operand
+                            else throw VmException("$functionName: LoadVar operand is a ${operand::class.simpleName}, not a variable")
+                        cells[target] = readVariable(vref, cells, functionName)
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.StoreVar -> {
+                        val operand = pool[instr.varRef]
+                        val vref = if (operand is Operand.VarRef) operand
+                            else throw VmException("$functionName: StoreVar operand is a ${operand::class.simpleName}, not a variable")
+                        val value = evalOperand(pool, instr.value, cells, functionName)
+                        writeVariable(vref, value, cells, functionName)
+                        frame.ip += recordLength
+                    }
+
+                    is Instruction.CallBuiltin -> {
+                        val target = cellIndex(pool, instr.target, functionName)
+                        val codeOperand = pool[instr.functionCode]
+                        val fc = (codeOperand as? Operand.Const)?.value as? FunctionCode
+                            ?: throw VmException("$functionName: CALL_BUILTIN operand is not a function code")
+                        val argValues = Array(instr.args.size) {
+                            evalOperand(pool, instr.args[it], cells, functionName)
+                        }
+                        cells[target] = builtinDispatcher.dispatch(fc, argValues.toList())
+                        frame.ip += recordLength
+                    }
+
                     else -> throw VmException("$functionName: ${instr.opcode.name} is not implemented yet")
                 }
             } catch (notFound: FunctionNotFoundException) {
@@ -490,18 +690,87 @@ class Vm(
                 val handler = frame.handlerStack.removeLastOrNull()
                     ?: throw notFound
                 frame.ip = handler.body
+            } catch (failed: FunctionCompileException) {
+                // A function that fails to compile surfaces here on first call
+                // and on every retry (design decision 8) — catchable like a
+                // missing function.
+                val handler = frame.handlerStack.removeLastOrNull()
+                    ?: throw failed
+                frame.ip = handler.body
             }
         }
     }
 
-    private fun newFrame(function: CompiledFunction, args: Array<Any>, returnTarget: Int?): CallFrame {
+    private fun newFrame(function: CompiledFunction, returnTarget: Int?): CallFrame {
         val cells = arrayOfNulls<Any>(function.operands.cellCount)
-        // Arguments bind to the callee's leading cells: ARG_1 lands in cell 0,
-        // ARG_2 in cell 1, and so on, with LOCAL_1 starting right after the last
-        // argument (see CallFrame.cellIndexForVariable). Each frame owns its own
-        // cells, so LOCAL_ is isolated per call — including across recursion.
-        args.forEachIndexed { index, value -> if (index < cells.size) cells[index] = value }
-        return CallFrame(function, 0, cells, returnTarget, args)
+        // Arguments do not occupy cells: they are bound into the callee's
+        // scoped ARG/ARGS/privates storage by [bindArguments] (Emuera's
+        // IntoFunction). Cells are temporaries only.
+        return CallFrame(function, 0, cells, returnTarget)
+    }
+
+    /**
+     * Emuera's IntoFunction (`Process.State.cs:491-500`): evaluated CALL args
+     * are written into the callee's own ARG/ARGS instances, keyed
+     * `ARG@FUNCNAME` in the shared store. Declared positions bind per the
+     * header (strings → ARGS, numbers → ARG); positions past the header bind
+     * by runtime type to ARG:i / ARGS:i; omitted declared positions take their
+     * header default.
+     */
+    private fun bindArguments(callee: CompiledFunction, args: Array<Any>, callerName: String) {
+        fun setSlot(code: VariableCode, index: Int, value: Any, where: String) {
+            val ref = VariableRef(code, scope = callee.name)
+            if (code.isString) {
+                val text = value as? String
+                    ?: throw VmException("$callerName: argument for $where is ${value::class.simpleName}, but ${callee.name} declares a string parameter")
+                evaluator.setString(ref, text, index.toLong())
+            } else {
+                evaluator.setInt(ref, intValue(value, "$callerName: argument for $where"), index.toLong())
+            }
+        }
+        for (i in args.indices) {
+            val value = args[i]
+            val spec = callee.params.getOrNull(i)
+            when {
+                spec != null && spec.isPrivate -> bindPrivateArgument(callee, spec, value, callerName)
+                spec != null -> setSlot(
+                    if (spec.variable == "ARGS") VariableCode.ARGS else VariableCode.ARG,
+                    spec.index, value, "@${callee.name} parameter ${i + 1}",
+                )
+                else -> setSlot(
+                    if (value is String) VariableCode.ARGS else VariableCode.ARG,
+                    i, value, "${i + 1}",
+                )
+            }
+        }
+        // Omitted declared positions take their header default, as Emuera's
+        // ConvertArg substitutes `func.Def[i]`.
+        for (i in args.size until callee.params.size) {
+            val spec = callee.params[i]
+            val def = spec.defaultValue ?: continue
+            when {
+                spec.isPrivate -> bindPrivateArgument(callee, spec, def, callerName)
+                else -> setSlot(
+                    if (spec.variable == "ARGS") VariableCode.ARGS else VariableCode.ARG,
+                    spec.index, def, "@${callee.name} parameter ${i + 1}",
+                )
+            }
+        }
+    }
+
+    /** Writes one CALL argument into a paren-header private's per-function storage. */
+    private fun bindPrivateArgument(callee: CompiledFunction, spec: ParamSpec, value: Any, callerName: String) {
+        val composite = "${spec.variable.uppercase()}@${callee.name.uppercase()}"
+        val array = store.arrays.values.firstOrNull { it.name == composite }
+            ?: throw VmException("$callerName: @${callee.name} has no private ${spec.variable}")
+        val where = "@${callee.name} parameter ${spec.variable}"
+        if (array.isString) {
+            val text = value as? String
+                ?: throw VmException("$callerName: argument for $where is ${value::class.simpleName}, but ${spec.variable} is a string variable")
+            array.setString(text, spec.index.toLong())
+        } else {
+            array.set(intValue(value, "$callerName: argument for $where"), spec.index.toLong())
+        }
     }
 
     private fun cellIndex(pool: OperandPool, index: Int, functionName: String): Int {
@@ -516,6 +785,8 @@ class Vm(
             is Operand.Cell -> cells[operand.index] ?: UNSET_CELL_VALUE
             is Operand.LabelRef ->
                 throw VmException("$functionName: label '${operand.name}' is not a value")
+            is Operand.VarRef ->
+                throw VmException("$functionName: variable is not a value; use LoadVar to read it")
         }
 
     private fun stringValue(value: Any?, where: String): String = value as? String
@@ -542,6 +813,49 @@ class Vm(
         is Long -> value
         is Int -> value.toLong()
         else -> throw VmException("$where: expected an int, not $value")
+    }
+
+    /** `+` : numeric add when both operands are numbers, string concat otherwise. */
+    private fun addValues(a: Any?, b: Any?): Any =
+        if (a is Number && b is Number) a.toLong() + b.toLong()
+        else (a?.toString() ?: "") + (b?.toString() ?: "")
+
+    /** Compares two values numerically when both are numbers, as strings otherwise. */
+    private fun compareValues(a: Any?, b: Any?): Int =
+        if (a is Number && b is Number) a.toLong().compareTo(b.toLong())
+        else (a ?: "").toString().compareTo((b ?: "").toString())
+
+    /** Reads the variable [operand] describes, evaluating its chara/index cells. */
+    private fun readVariable(operand: Operand.VarRef, cells: Array<Any?>, functionName: String): Any {
+        val chara = operand.charaCell?.let {
+            intValue(cells[it] ?: UNSET_CELL_VALUE, "$functionName: character index").toInt()
+        }
+        val scope = operand.scopeCell?.let { cells[it] as? String }
+        val indices = operand.indexCells.map {
+            intValue(cells[it] ?: UNSET_CELL_VALUE, "$functionName: array index")
+        }.toLongArray()
+        return if (operand.code.isString) {
+            evaluator.getString(VariableRef(operand.code, chara, scope = scope), *indices)
+        } else {
+            evaluator.getInt(VariableRef(operand.code, chara, scope = scope), *indices)
+        }
+    }
+
+    /** Writes [value] to the variable [operand] describes. */
+    private fun writeVariable(operand: Operand.VarRef, value: Any, cells: Array<Any?>, functionName: String) {
+        val chara = operand.charaCell?.let {
+            intValue(cells[it] ?: UNSET_CELL_VALUE, "$functionName: character index").toInt()
+        }
+        val scope = operand.scopeCell?.let { cells[it] as? String }
+        val indices = operand.indexCells.map {
+            intValue(cells[it] ?: UNSET_CELL_VALUE, "$functionName: array index")
+        }.toLongArray()
+        val ref = VariableRef(operand.code, chara, scope = scope)
+        if (operand.code.isString) {
+            evaluator.setString(ref, value as String, *indices)
+        } else {
+            evaluator.setInt(ref, intValue(value, "$functionName: StoreVar value"), *indices)
+        }
     }
 
     /**

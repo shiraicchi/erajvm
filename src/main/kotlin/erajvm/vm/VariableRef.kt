@@ -33,6 +33,13 @@ data class VariableRef(
      * Empty for scalars; one entry per array dimension.
      */
     val indexStrings: List<String> = emptyList(),
+
+    /**
+     * The `VAR@FUNCNAME` scope operand (Emuera's `subId`): the function whose
+     * instance of a function-scoped variable (`LOCAL`, `LOCALS`, `ARG`, `ARGS`)
+     * this reference means, or null for a global/built-in-scoped one.
+     */
+    val scope: String? = null,
 ) {
     /** True when this variable is computed on read rather than stored (CALC variables). */
     val isCalc: Boolean get() = code.isCalc

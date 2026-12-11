@@ -89,10 +89,15 @@ class ArrayBuilder : ArgumentBuilder() {
 
 class LabelBuilder : ArgumentBuilder() {
     override fun build(tokens: List<Token>): Argument {
-        if (tokens.size != 1 || tokens[0] !is LabelToken) {
-            throw IllegalArgumentException("expected label reference, got $tokens")
+        // Goto labels are referenced bare (`GOTO LOOPTOP`); `@NAME` labels lex as
+        // a LabelToken. Both name a label.
+        if (tokens.size == 1 && tokens[0] is LabelToken) {
+            return LabelArgument((tokens[0] as LabelToken).name)
         }
-        return LabelArgument((tokens[0] as LabelToken).name)
+        if (tokens.size == 1 && tokens[0] is IdentToken) {
+            return LabelArgument((tokens[0] as IdentToken).name)
+        }
+        throw IllegalArgumentException("expected label reference, got $tokens")
     }
 }
 
@@ -125,11 +130,18 @@ class FunctionBuilder : ArgumentBuilder() {
             throw IllegalArgumentException("expected function name, got $tokens")
         }
         val name = (tokens[0] as IdentToken).name
-        if (tokens.size < 2) throw IllegalArgumentException("expected '(' after function name $name")
+        // `CALL FOO` — no arguments.
+        if (tokens.size == 1) return FunctionArgument(name, emptyList())
         val second = tokens[1]
-        if (second !is SymbolToken || second.ch != '(') {
-            throw IllegalArgumentException("expected '(' after function name $name")
-        }
+        if (second is SymbolToken && second.ch == '(') return parenForm(name, tokens)
+        // Emuera's comma form: `CALL FOO, 1, 2` — every group is one argument.
+        val rest = if (second is SymbolToken && second.ch == ',') tokens.drop(2) else tokens.drop(1)
+        val args = splitTopLevelComma(rest).filter { it.isNotEmpty() }.map { parseExpr(it) }
+        return FunctionArgument(name, args)
+    }
+
+    /** `NAME ( arg, ... )`. */
+    private fun parenForm(name: String, tokens: List<Token>): Argument {
         val args = mutableListOf<ExprAst>()
         var i = 2
         while (i < tokens.size) {
@@ -187,6 +199,7 @@ fun builderFor(type: ArgType): ArgumentBuilder = when (type) {
     ArgType.EXPR_NULLABLE -> ExprBuilder(true)
     ArgType.FUNCTION -> FunctionBuilder()
     ArgType.CHARA -> CharaBuilder()
+    ArgType.EXPR_ANY -> ExprBuilder(false)
     ArgType.EVENT, ArgType.INT_ANY, ArgType.FORM_STR_ANY ->
         throw IllegalArgumentException("no simple builder for $type")
 }

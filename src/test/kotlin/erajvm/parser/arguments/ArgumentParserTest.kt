@@ -46,25 +46,25 @@ class ArgumentParserTest {
 
     @Test
     fun printlNoArgs() {
+        // `PRINTL` takes any number of expressions; alone it takes none.
         val args = parse("PRINTL")
-        assertEquals(1, args.size)
-        assertIs<VoidArgument>(args[0])
+        assertEquals(0, args.size)
     }
 
     @Test
-    fun inputVariable() {
-        val args = parse("INPUT", ident("A", 1, 1))
+    fun inputTakesOptionalDefaultExpressions() {
+        // Emuera's INPUT(defaultValue, canClick, allowSkip) — the result goes
+        // to RESULT, so the arguments are expressions, not a target variable.
+        val args = parse("INPUT", int(5, 1, 1))
         assertEquals(1, args.size)
-        val a = assertIs<VariableArgument>(args[0])
-        assertEquals("A", a.name)
+        assertIs<ExpressionArgument>(args[0])
     }
 
     @Test
-    fun inputsStringVariable() {
-        val args = parse("INPUTS", ident("S", 1, 1))
+    fun inputsTakesOptionalDefaultExpressions() {
+        val args = parse("INPUTS", int(5, 1, 1))
         assertEquals(1, args.size)
-        val a = assertIs<VariableArgument>(args[0])
-        assertEquals("S", a.name)
+        assertIs<ExpressionArgument>(args[0])
     }
 
     @Test
@@ -170,7 +170,8 @@ class ArgumentParserTest {
 
     @Test
     fun missingRequiredArgThrows() {
-        assertFailsWith<IllegalArgumentException> { parse("INPUT") }
+        // TINPUT's timeout is required; INPUT's arguments are all optional.
+        assertFailsWith<IllegalArgumentException> { parse("TINPUT") }
     }
 
     @Test

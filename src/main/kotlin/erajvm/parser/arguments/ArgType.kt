@@ -14,12 +14,14 @@ enum class ArgType {
     CHARA, // character variable
     EVENT, // event reference
     INT_ANY, // 1+ integer expressions, any count
+    EXPR_ANY, // 1+ expressions of any type, any count
     FORM_STR_ANY, // 1+ form strings, any count
 }
 
 fun ArgType.isNullable(): Boolean = name.endsWith("_NULLABLE")
 
-fun ArgType.isVarArgs(): Boolean = this == ArgType.INT_ANY || this == ArgType.FORM_STR_ANY
+fun ArgType.isVarArgs(): Boolean =
+    this == ArgType.INT_ANY || this == ArgType.EXPR_ANY || this == ArgType.FORM_STR_ANY
 
 fun ArgType.defaultArgument(): Argument = when (this) {
     ArgType.INT_NULLABLE -> IntArgument(0)

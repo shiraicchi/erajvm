@@ -3,6 +3,7 @@ package erajvm.parser.expression
 import erajvm.parser.EofToken
 import erajvm.parser.IdentToken
 import erajvm.parser.IntToken
+import erajvm.parser.LabelToken
 import erajvm.parser.Operator
 import erajvm.parser.OperatorToken
 import erajvm.parser.SourcePosition
@@ -94,14 +95,28 @@ class ExpressionParser private constructor(
     private fun parseIdent(tok: IdentToken): ExprAst {
         advance()
         val name = tok.name
+        val scope = parseScopeOperand()
         return when (val next = current()) {
             is SymbolToken -> when (next.ch) {
                 '(' -> parseCall(name, tok.pos)
-                ':' -> parseArrayRef(name, tok.pos)
-                else -> VarRef(name, tok.pos)
+                ':' -> parseArrayRef(name, tok.pos, scope)
+                else -> VarRef(name, tok.pos, scope)
             }
-            else -> VarRef(name, tok.pos)
+            else -> VarRef(name, tok.pos, scope)
         }
+    }
+
+    /**
+     * Reads Emuera's `VAR@FUNCNAME` name operand, the `subId` of
+     * `ExpressionParser.ReduceVariableIdentifier`. The lexer folds `@NAME` into a
+     * [LabelToken], so a label token directly after a variable identifier is the
+     * scope operand — which is also the only place an expression can hold one.
+     */
+    private fun parseScopeOperand(): String? {
+        val tok = current()
+        if (tok !is LabelToken) return null
+        advance()
+        return tok.name
     }
 
     /** `name ( arg, ... )`. A trailing comma before `)` adds no argument. */
@@ -134,7 +149,7 @@ class ExpressionParser private constructor(
     }
 
     /** `name : index : index ...` (`FLAG:0`, `DA:0:1`). */
-    private fun parseArrayRef(name: String, pos: SourcePosition): ExprAst {
+    private fun parseArrayRef(name: String, pos: SourcePosition, scope: String? = null): ExprAst {
         val indices = mutableListOf<ExprAst>()
         while (true) {
             val t = current()
@@ -142,7 +157,7 @@ class ExpressionParser private constructor(
             advance()
             indices.add(parseExpression())
         }
-        return ArrayRef(name, indices, pos)
+        return ArrayRef(name, indices, pos, scope)
     }
 
     /** Prefix unary: `-`, `+` (no-op), `NOT`, `~`. */

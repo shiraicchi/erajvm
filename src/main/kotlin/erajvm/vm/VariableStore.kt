@@ -76,6 +76,21 @@ class VariableStore(
     /** Emuera's user `#DIM` variables, by creation order — also the save order. */
     val arrays: LinkedHashMap<Int, ArrayVariable> = LinkedHashMap()
 
+    /**
+     * Emuera's function-scoped `LOCAL`/`LOCALS`/`ARG`/`ARGS` instances, keyed by
+     * the composite name `IdentifierDictionary` builds for them — `LOCAL@function
+     * name` — so each function owns its own copy, as in Emuera's `VariableLocal`
+     * (`Script/Data/IdentifierDictionary.cs`).
+     *
+     * Allocated on first use, never cleared between calls: Emuera's locals are
+     * "not initialized when a function is called", and recursion reuses the same
+     * instance. Not written to a save file, as Emuera's locals aren't.
+     */
+    private val scopedIntegers: MutableMap<String, LongArray> = HashMap()
+
+    /** As [scopedIntegers], for the string locals `LOCALS`/`ARGS`. */
+    private val scopedStrings: MutableMap<String, Array<String?>> = HashMap()
+
     /** CSV name tables (CHARA/ITEM/SKILL …) loaded at startup, queried by
      * `CHARDATA`, `ITEMDATA` and keyword→integer resolution. Empty by default. */
     var csvNameTables: CsvNameTables = CsvNameTables()
@@ -122,4 +137,15 @@ class VariableStore(
 
     /** The user-declared array with creation-order [id], or null. */
     fun array(id: Int): ArrayVariable? = arrays[id]
+
+    /**
+     * The integer local [scopeKey] names, allocated on first use at Emuera's
+     * default 1D length (`LOCAL` and `ARG` are both 1000).
+     */
+    fun scopedIntegerArray(scopeKey: String): LongArray =
+        scopedIntegers.getOrPut(scopeKey) { LongArray(VariableSizes.DEFAULT_INT_ARRAY_LENGTH) }
+
+    /** As [scopedIntegerArray], for the string locals `LOCALS`/`ARGS` (100). */
+    fun scopedStringArray(scopeKey: String): Array<String?> =
+        scopedStrings.getOrPut(scopeKey) { arrayOfNulls(VariableSizes.DEFAULT_STRING_ARRAY_LENGTH) }
 }

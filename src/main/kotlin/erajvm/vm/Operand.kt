@@ -24,6 +24,25 @@ sealed interface Operand {
      * control reaches the instruction that carries it.
      */
     data class LabelRef(val name: String) : Operand
+
+    /**
+     * A variable read: [code] plus an optional character-number cell
+     * (character data only) and one cell per array index, all holding evaluated
+     * `Long` values at runtime. Used by [Instruction.LoadVar] / [Instruction.StoreVar].
+     */
+    data class VarRef(
+        val code: VariableCode,
+        /** Cell holding the character number, or null when TARGET is implicit. */
+        val charaCell: Int?,
+        /** Cells holding the evaluated array indices, one per dimension. */
+        val indexCells: List<Int> = emptyList(),
+        /**
+         * Cell holding the `VAR@FUNCNAME` scope operand (Emuera's `subId`), or
+         * null when the reference carries none. Only function-scoped variables
+         * (`LOCAL`, `LOCALS`, `ARG`, `ARGS`) take one.
+         */
+        val scopeCell: Int? = null,
+    ) : Operand
 }
 
 /** The per-function operand pool backing a [CompiledFunction]. */

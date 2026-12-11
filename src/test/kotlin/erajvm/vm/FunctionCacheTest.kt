@@ -1,7 +1,9 @@
 package erajvm.vm
 
+import erajvm.vm.compiler.CompileException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit.SECONDS
@@ -89,5 +91,52 @@ class FunctionCacheTest {
 
         assertEquals(4, compiler.compilations)
         assertEquals(2, cache.size)
+    }
+
+    // ---------- compile failure marking (task 6.6, design decision 8) ----------
+
+    private class FailingCompiler : FunctionCompiler {
+        var compilations = 0
+            private set
+
+        override fun compile(source: FunctionSource): CompiledFunction {
+            compilations++
+            throw CompileException("boom in ${source.name}")
+        }
+    }
+
+    @Test
+    fun compileFailureThrowsAndIsRemembered() {
+        val compiler = FailingCompiler()
+        val cache = FunctionCache(compiler)
+        val source = FunctionSource("BROKEN", hash = 1)
+
+        val first = assertFailsWith<FunctionCompileException> { cache.getOrCompile("BROKEN", source) }
+        assertEquals("BROKEN", first.functionName)
+        assertEquals("boom in BROKEN", first.cause?.message)
+        // Same hash: the stored error is rethrown, no recompile.
+        assertFailsWith<FunctionCompileException> { cache.getOrCompile("BROKEN", source) }
+        assertEquals(1, compiler.compilations)
+    }
+
+    @Test
+    fun changedHashRetriesAFailedCompile() {
+        val compiler = FailingCompiler()
+        val cache = FunctionCache(compiler)
+
+        assertFailsWith<FunctionCompileException> { cache.getOrCompile("B", FunctionSource("B", hash = 1)) }
+        assertFailsWith<FunctionCompileException> { cache.getOrCompile("B", FunctionSource("B", hash = 2)) }
+        assertEquals(2, compiler.compilations)
+    }
+
+    @Test
+    fun invalidateClearsAFailedMarker() {
+        val compiler = FailingCompiler()
+        val cache = FunctionCache(compiler)
+
+        assertFailsWith<FunctionCompileException> { cache.getOrCompile("B", FunctionSource("B", hash = 1)) }
+        cache.invalidate("B")
+        assertFailsWith<FunctionCompileException> { cache.getOrCompile("B", FunctionSource("B", hash = 1)) }
+        assertEquals(2, compiler.compilations)
     }
 }

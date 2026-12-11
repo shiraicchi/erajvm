@@ -22,6 +22,8 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
 
     /** Reads [ref] as an integer; unset elements read as `0`. */
     fun getInt(ref: VariableRef, vararg indices: Long): Long {
+        if (ref.scope != null) return scopedGetInt(ref, indices)
+        if (ref.code == VariableCode.VAR || ref.code == VariableCode.VARS) return userGetInt(ref, indices)
         require(indices.size == ref.arity) {
             "${ref.code.name}: ${ref.arity} index${if (ref.arity == 1) "" else "es"} expected, ${indices.size} given"
         }
@@ -40,6 +42,14 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
 
     /** Writes [value] to [ref] as an integer. */
     fun setInt(ref: VariableRef, value: Long, vararg indices: Long) {
+        if (ref.scope != null) {
+            scopedSetInt(ref, indices, value)
+            return
+        }
+        if (ref.code == VariableCode.VAR || ref.code == VariableCode.VARS) {
+            userSetInt(ref, indices, value)
+            return
+        }
         require(indices.size == ref.arity) {
             "${ref.code.name}: ${ref.arity} index${if (ref.arity == 1) "" else "es"} expected, ${indices.size} given"
         }
@@ -61,6 +71,8 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
 
     /** Reads [ref] as a string; unset elements read as `""`. */
     fun getString(ref: VariableRef, vararg indices: Long): String {
+        if (ref.scope != null) return scopedGetString(ref, indices)
+        if (ref.code == VariableCode.VAR || ref.code == VariableCode.VARS) return userGetString(ref, indices)
         require(indices.size == ref.arity) {
             "${ref.code.name}: ${ref.arity} index${if (ref.arity == 1) "" else "es"} expected, ${indices.size} given"
         }
@@ -81,6 +93,15 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
 
     /** Writes [value] to [ref] as a string. */
     fun setString(ref: VariableRef, value: String, vararg indices: Long) {
+        if (ref.scope != null) {
+            val array = store.scopedStringArray(scopeKey(ref))
+            array[writeIndex(indices[0], array.size, scopeKey(ref))] = value
+            return
+        }
+        if (ref.code == VariableCode.VAR || ref.code == VariableCode.VARS) {
+            userSetString(ref, indices, value)
+            return
+        }
         require(indices.size == ref.arity) {
             "${ref.code.name}: ${ref.arity} index${if (ref.arity == 1) "" else "es"} expected, ${indices.size} given"
         }
@@ -365,6 +386,87 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
         return if (i < 0) 0L else array[i]
     }
 
+    /**
+     * Reads a `VAR@FUNCNAME` integer local — Emuera's `LocalVariableToken`, whose
+     * storage lives under the composite name `IdentifierDictionary` gives it
+     * (`LOCAL@function name`), not under the built-in's own slot.
+     */
+    private fun scopedGetInt(ref: VariableRef, indices: LongArray): Long {
+        val array = store.scopedIntegerArray(scopeKey(ref))
+        val i = readIndex(indices[0], array.size)
+        return if (i < 0) 0L else array[i]
+    }
+
+    /** As [scopedGetInt], for `LOCALS@FUNCNAME` / `ARGS@FUNCNAME`. */
+    private fun scopedGetString(ref: VariableRef, indices: LongArray): String {
+        val array = store.scopedStringArray(scopeKey(ref))
+        val i = readIndex(indices[0], array.size)
+        return if (i < 0) "" else array[i] ?: ""
+    }
+
+    /**
+     * The composite name Emuera stores a function-scoped variable under. The
+     * function name is folded to one case, as Emuera's `Config.IgnoreCase` folds
+     * the dictionary keys it looks the name up in.
+     */
+    private fun scopeKey(ref: VariableRef): String = "${ref.code.name}@${ref.scope?.uppercase()}"
+
+    // ------------------------------------------------ user #DIM arrays (VAR/VARS)
+
+    /**
+     * The user `#DIM` array [ref] addresses: `indices[0]` is the creation-order
+     * id the store assigned at declaration, and the rest are the element
+     * indices — at most one per declared dimension, as
+     * `UserDefinedVariableToken.CheckElement` requires.
+     */
+    private fun userArray(ref: VariableRef, indices: LongArray): Pair<ArrayVariable, LongArray> {
+        val array = store.array(indices[0].toInt())
+            ?: throw VmException("${ref.code.name}: no user array #${indices[0]}")
+        val element = indices.drop(1).toLongArray()
+        if (element.size > array.lengths.size) {
+            throw VmException("${array.name}: ${array.lengths.size} indices expected, ${element.size} given")
+        }
+        // Missing trailing dimensions read as index 0, as a bare scalar `#DIM` does.
+        return array to element.copyOf(array.lengths.size)
+    }
+
+    private fun inBounds(array: ArrayVariable, element: LongArray): Boolean =
+        element.indices.all { element[it] in 0 until array.lengths[it] }
+
+    private fun userGetInt(ref: VariableRef, indices: LongArray): Long {
+        if (ref.code.isString) {
+            throw VmException("${ref.code.name}: expected an integer variable, but it is a string variable")
+        }
+        val (array, element) = userArray(ref, indices)
+        if (!inBounds(array, element)) return 0L
+        return array.get(*element)
+    }
+
+    private fun userSetInt(ref: VariableRef, indices: LongArray, value: Long) {
+        if (ref.code.isString) {
+            throw VmException("${ref.code.name}: expected an integer variable, but it is a string variable")
+        }
+        val (array, element) = userArray(ref, indices)
+        array.set(value, *element) // out-of-range writes throw, as ArrayVariable.flatIndex does
+    }
+
+    private fun userGetString(ref: VariableRef, indices: LongArray): String {
+        if (!ref.code.isString) {
+            throw VmException("${ref.code.name}: expected a string variable, but it is an integer variable")
+        }
+        val (array, element) = userArray(ref, indices)
+        if (!inBounds(array, element)) return ""
+        return array.getString(*element)
+    }
+
+    private fun userSetString(ref: VariableRef, indices: LongArray, value: String) {
+        if (!ref.code.isString) {
+            throw VmException("${ref.code.name}: expected a string variable, but it is an integer variable")
+        }
+        val (array, element) = userArray(ref, indices)
+        array.setString(value, *element)
+    }
+
     private fun builtinGetInt2D(code: VariableCode, row: Long, col: Long): Long {
         val rows = store.dataIntegerArray2D[code.index]
         val r = readIndex(row, rows.size)
@@ -391,6 +493,12 @@ class VariableEvaluator(private val store: VariableStore = VariableStore()) {
     private fun builtinSetInt1D(code: VariableCode, index: Long, value: Long) {
         val array = store.dataIntegerArray[code.index]
         array[writeIndex(index, array.size, code.name)] = value
+    }
+
+    /** Writes a `VAR@FUNCNAME` integer local to its own function's instance. */
+    private fun scopedSetInt(ref: VariableRef, indices: LongArray, value: Long) {
+        val array = store.scopedIntegerArray(scopeKey(ref))
+        array[writeIndex(indices[0], array.size, scopeKey(ref))] = value
     }
 
     private fun builtinSetInt2D(code: VariableCode, row: Long, col: Long, value: Long) {

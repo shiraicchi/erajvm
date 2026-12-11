@@ -1,13 +1,8 @@
 package erajvm.parser.erbloader
 
-import erajvm.parser.EofToken
-import erajvm.parser.IdentToken
-import erajvm.parser.Keyword
-import erajvm.parser.KeywordToken
-import erajvm.parser.Lexer
 import erajvm.parser.SourcePosition
-import erajvm.parser.Token
 import erajvm.vm.FunctionSource
+import erajvm.vm.ParamSpec
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -17,11 +12,21 @@ import java.nio.file.Path
  *
  * Phase 1 (this class): reads every `.ERB` file (system first, then game),
  * runs the preprocessor (`[SKIPSTART]`/`[SKIPEND]`, `[IF]`/`[ELSE]`/`[ENDIF]`,
- * `#DEFINE`, `@INCLUDE`/`#INCLUDE`) and collects every label into a
- * [LabelDictionary].
+ * `#DEFINE`, `@INCLUDE`/`#INCLUDE`), collects every label into a
+ * [LabelDictionary], and retains each function's body: every `@NAME` line is a
+ * function label (Emuera's `ErbLoader.cs:397` rule), its header tail declares
+ * the parameters (`@FOO, ARG:0, ARGS:1` / `@FOO(P_X)`), and the raw
+ * instruction lines between labels are the body the function compiler
+ * tokenizes.
  *
- * Phase 2: turns each function label into a [FunctionSource] so the VM's
- * [erajvm.vm.FunctionCache] can compile it lazily on first call.
+ * Phase 2: hands each function to the VM's [erajvm.vm.FunctionCache] as a
+ * [FunctionSource] (body + params + content hash) to compile lazily on first
+ * call.
+ *
+ * In-body `#DIM`/`#DIMS` lines are retained for private-variable declaration;
+ * other in-body `#` directives of the known set (`#LOCALSIZE`, `#FUNCTION`,
+ * event priorities, …) are accepted and dropped — their semantics are later
+ * work.
  *
  * Mirrors Emuera.EM's `Script/Loader/ErbLoader.cs` and `Script/Data/LabelDictionary.cs`.
  */
@@ -31,6 +36,16 @@ class ErbLoader(private val systemErbDir: Path? = null) {
     private val macros = mutableMapOf<String, String>()
     private val errors = mutableListOf<String>()
     private val loadedFiles = mutableSetOf<String>()
+    private val functions = mutableMapOf<String, FunctionSource>()
+
+    /** The function currently being captured: its header and raw body lines. */
+    private class ActiveFunction(
+        val name: String,
+        val params: List<ParamSpec>,
+        val headerLine: String,
+        val bodyLines: MutableList<String> = mutableListOf(),
+        val dimLines: MutableList<String> = mutableListOf(),
+    )
 
     /** Loads system ERBs (if a system dir was given) then game ERBs from [gameDir]. */
     fun load(gameDir: Path): LoadResult {
@@ -38,15 +53,12 @@ class ErbLoader(private val systemErbDir: Path? = null) {
         macros.clear()
         errors.clear()
         loadedFiles.clear()
+        functions.clear()
 
         systemErbDir?.let { loadErbDir(it, isSystem = true) }
         loadErbDir(gameDir, isSystem = false)
 
-        val functions = labelDictionary.getFunctionLabels().associate { it.name to
-            FunctionSource(it.name, hash = it.file.hashCode() * 31 + it.line)
-        }
-
-        return LoadResult(labelDictionary, functions, errors.toList())
+        return LoadResult(labelDictionary, functions.toMap(), errors.toList())
     }
 
     /** Loads every `.ERB` file in [dir], in sorted file-name order. */
@@ -74,7 +86,7 @@ class ErbLoader(private val systemErbDir: Path? = null) {
         val lines = source.lines()
         val ppState = PreprocessorState(errors, macros)
         var lineNum = 0
-        var currentLabel: LabelEntry? = null // most recent @LABEL in this file
+        var current: ActiveFunction? = null // the function whose body is being captured
 
         for (rawLine in lines) {
             lineNum++
@@ -92,22 +104,44 @@ class ErbLoader(private val systemErbDir: Path? = null) {
 
             // Hash directive: #DEFINE NAME VALUE / #INCLUDE file / #DIM ...
             if (trimmed.startsWith("#")) {
-                processHashDirective(trimmed, baseDir, fileName, lineNum)
+                processHashDirective(trimmed, baseDir, fileName, lineNum, current)
                 continue
             }
 
-            // At-label: @LABEL (goto label or function label)
+            // At-label: every @NAME line begins a function (ErbLoader.cs:397).
             if (trimmed.startsWith("@")) {
-                currentLabel = processAtLabel(trimmed, fileName, lineNum)
+                flushFunction(current, fileName)
+                current = processAtLabel(trimmed, fileName, lineNum)
                 continue
             }
 
-            // Regular instruction line: tokenize so FUNC/ENDFUNC keywords are seen.
-            val tokens = Lexer.tokenize(rawLine, fileName).dropLast(1) // drop EofToken
-            processInstructionLine(tokens, currentLabel)
+            // Regular instruction line — raw body text of the active function.
+            // Orphan lines before the first @ stay ignored, as before.
+            current?.bodyLines?.add(rawLine)
         }
+        flushFunction(current, fileName)
 
         ppState.onFileEnd(SourcePosition(fileName, lines.size, 1))
+    }
+
+    /** Records [current]'s body as a [FunctionSource]; the first definition wins. */
+    private fun flushFunction(current: ActiveFunction?, fileName: String) {
+        if (current == null) return
+        val existing = functions[current.name]
+        if (existing != null) {
+            errors.add(
+                "duplicate function @${current.name} ($fileName) shadows the earlier definition",
+            )
+            return
+        }
+        val text = (listOf(current.headerLine) + current.bodyLines).joinToString("\n")
+        functions[current.name] = FunctionSource(
+            name = current.name,
+            hash = text.hashCode(),
+            body = current.bodyLines.toList(),
+            params = current.params,
+            dims = current.dimLines.toList(),
+        )
     }
 
     // ---------- directives ----------
@@ -120,7 +154,23 @@ class ErbLoader(private val systemErbDir: Path? = null) {
         return BracketDirective(parts[0], if (parts.size > 1) parts[1] else null)
     }
 
-    private fun processHashDirective(line: String, baseDir: Path, fileName: String, lineNum: Int) {
+    /**
+     * `#` directives whose semantics are later work: accepted silently and
+     * dropped from the body, so neither this loader nor the statement compiler
+     * ever sees them as statement lines.
+     */
+    private val knownDeferredDirectives = setOf(
+        "LOCALSIZE", "LOCALSSIZE", "FUNCTION", "FUNCTIONS", "FUNCTIONSI",
+        "PRI", "LATER", "SINGLE", "ONLY", "DIM", "DIMS",
+    )
+
+    private fun processHashDirective(
+        line: String,
+        baseDir: Path,
+        fileName: String,
+        lineNum: Int,
+        current: ActiveFunction?,
+    ) {
         val content = line.substringAfter("#").trim()
         val parts = content.split(" ", limit = 2)
         val keyword = parts[0].uppercase()
@@ -135,10 +185,10 @@ class ErbLoader(private val systemErbDir: Path? = null) {
                 val includeFile = arg.trim().removeSurrounding("\"")
                 loadIncludedFile(includeFile, baseDir, fileName)
             }
-            "DIM" -> {
-                // #DIM NAME[SIZE] — array declaration; recorded by the ERH loader,
-                // nothing to do here for label collection.
-            }
+            // In-body private declarations ride along with the function body;
+            // the function compiler declares them per function.
+            "DIM", "DIMS" -> current?.dimLines?.add(line)
+            in knownDeferredDirectives -> {}
             else -> errors.add("$fileName:$lineNum: unrecognized #$keyword directive")
         }
     }
@@ -153,27 +203,60 @@ class ErbLoader(private val systemErbDir: Path? = null) {
         processSource(source, includeFile, includePath.parent)
     }
 
-    private fun processAtLabel(line: String, fileName: String, lineNum: Int): LabelEntry {
+    /**
+     * Records an `@NAME` function label and parses its header tail — the
+     * parameter list, as Emuera's `parseLabel` does: either a `,`-separated
+     * list or a `(...)` list of `NAME[:INDEX][= DEFAULT]` entries.
+     */
+    private fun processAtLabel(line: String, fileName: String, lineNum: Int): ActiveFunction {
         val content = line.substringAfter("@").trim()
-        val name = content.split(" ").first() // label name is up to first space
-        val entry = LabelEntry(name = name, file = fileName, line = lineNum, isFunction = false)
+        val nameEnd = content.indexOfFirst { it == ' ' || it == ',' || it == '(' }
+        val name = if (nameEnd < 0) content else content.substring(0, nameEnd)
+        val tail = if (nameEnd < 0) "" else content.substring(nameEnd).trim()
+        val params = parseHeaderTail(tail, fileName, lineNum)
+        val entry = LabelEntry(
+            name = name, file = fileName, line = lineNum,
+            isFunction = true, isEvent = name.uppercase().startsWith("EVENT"),
+        )
         labelDictionary.addLabel(entry)
-        return entry
+        return ActiveFunction(name, params, headerLine = line)
     }
 
-    private fun processInstructionLine(tokens: List<Token>, currentLabel: LabelEntry?) {
-        for (token in tokens) {
-            val isFuncKeyword = when (token) {
-                is KeywordToken -> token.keyword == Keyword.FUNC
-                is IdentToken -> token.name == "FUNCTION" || token.name == "ENDFUNCTION"
-                else -> false
+    /** Parses `@NAME`'s parameter tail into [ParamSpec]s. */
+    private fun parseHeaderTail(tail: String, fileName: String, lineNum: Int): List<ParamSpec> {
+        if (tail.isEmpty()) return emptyList()
+        val entries: List<String> = when {
+            tail.startsWith("(") -> {
+                if (!tail.endsWith(")")) {
+                    errors.add("$fileName:$lineNum: unterminated parameter list: $tail")
+                    return emptyList()
+                }
+                tail.substring(1, tail.length - 1).split(",")
             }
-            if (isFuncKeyword && currentLabel != null) {
-                // FUNC/FUNCTION name(...) — mark the current label as a function label.
-                labelDictionary.addLabel(
-                    LabelEntry(currentLabel.name, currentLabel.file, currentLabel.line,
-                        isFunction = true, currentLabel.isEvent)
-                )
+            tail.startsWith(",") -> tail.substring(1).split(",")
+            else -> {
+                errors.add("$fileName:$lineNum: unrecognized header tail: $tail")
+                return emptyList()
+            }
+        }
+        return entries.mapNotNull { raw ->
+            val entry = raw.trim()
+            if (entry.isEmpty()) return@mapNotNull null
+            val variable = entry.substringBefore(":").substringBefore("=").trim().uppercase()
+            val indexPart = entry.substringAfter(":", "").substringBefore("=").trim()
+            val defaultPart = entry.substringAfter("=", "").trim()
+            val index = indexPart.toIntOrNull() ?: 0
+            val defaultValue: Any? = when {
+                defaultPart.isEmpty() -> null
+                variable == "ARGS" -> defaultPart.removeSurrounding("\"")
+                else -> defaultPart.toLongOrNull() ?: defaultPart
+            }
+            if (variable == "ARG" || variable == "ARGS") {
+                ParamSpec(variable, index, defaultValue)
+            } else {
+                // A paren-header private parameter (`@SQUARE(P_X)`): bound into
+                // the function's private storage.
+                ParamSpec(variable, index, defaultValue, isPrivate = true)
             }
         }
     }

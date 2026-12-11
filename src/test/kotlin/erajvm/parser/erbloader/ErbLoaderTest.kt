@@ -42,7 +42,8 @@ class ErbLoaderTest {
         assertEquals("START", start!!.name)
         assertEquals("A.ERB", start.file)
         assertEquals(1, start.line)
-        assertFalse(start.isFunction)
+        // Emuera's rule: every @-line is a function label (ErbLoader.cs:397).
+        assertTrue(start.isFunction)
 
         val end = result.labels.getLabel("END")
         assertNotNull(end)
@@ -97,8 +98,11 @@ class ErbLoaderTest {
         val result = ErbLoader().load(dir)
 
         assertTrue(result.functions.containsKey("MUFUNC"))
-        assertFalse(result.functions.containsKey("PLAIN_LABEL"))
+        // Every @-line is a function, so PLAIN_LABEL is one too; the FUNC
+        // keyword lines are body text now.
+        assertTrue(result.functions.containsKey("PLAIN_LABEL"))
         assertEquals("MUFUNC", result.functions["MUFUNC"]!!.name)
+        assertTrue(result.functions["MUFUNC"]!!.body.any { it.trim() == "SET X, 1" })
     }
 
     // ---------- 6.4: [SKIPSTART]/[SKIPEND] ----------
@@ -232,8 +236,9 @@ class ErbLoaderTest {
 
         assertNotNull(result.labels)
         assertEquals(2, result.labels.count)
-        assertEquals(1, result.functions.size)
+        assertEquals(2, result.functions.size)
         assertTrue(result.functions.containsKey("FUNC1"))
+        assertTrue(result.functions.containsKey("LABEL2"))
     }
 
     @Test
@@ -260,5 +265,93 @@ class ErbLoaderTest {
 
         val result = ErbLoader().load(dir)
         assertTrue(result.errors.isEmpty())
+    }
+
+    // ---------- body capture (tasks 6.1–6.3) ----------
+
+    @Test
+    fun bodyIsCapturedRawWithContinuations() {
+        val dir = tempDir()
+        write(dir, "A.ERB", """
+            @FOO
+            A = 1 +
+                2
+            B = 3,
+                4
+            PRINTL
+        """.trimIndent())
+
+        val result = ErbLoader().load(dir)
+
+        val body = result.functions["FOO"]!!.body.map { it.trim() }
+        assertEquals(listOf("A = 1 +", "2", "B = 3,", "4", "PRINTL"), body)
+    }
+
+    @Test
+    fun headerTailsParseToParamSpecs() {
+        val dir = tempDir()
+        write(dir, "A.ERB", """
+            @CHECK, ARGS, ARG
+            RETURN 0
+            @ADDTWO, ARG, ARG:1
+            RETURN 0
+            @DEFARG(ARG, ARG:1 = -1)
+            RETURN 0
+        """.trimIndent())
+
+        val result = ErbLoader().load(dir)
+        assertTrue(result.errors.isEmpty(), result.errors.toString())
+
+        assertEquals(
+            listOf(erajvm.vm.ParamSpec("ARGS", 0), erajvm.vm.ParamSpec("ARG", 0)),
+            result.functions["CHECK"]!!.params,
+        )
+        assertEquals(1, result.functions["ADDTWO"]!!.params[1].index)
+        val def = result.functions["DEFARG"]!!.params
+        assertEquals(erajvm.vm.ParamSpec("ARG", 0), def[0])
+        assertEquals(-1L, def[1].defaultValue)
+    }
+
+    @Test
+    fun inBodyHashDirectivesProduceNoLoadErrors() {
+        val dir = tempDir()
+        write(dir, "A.ERB", """
+            @FOO
+            #DIM P_X
+            #LOCALSIZE 3
+            #FUNCTION
+            A = 1
+        """.trimIndent())
+
+        val result = ErbLoader().load(dir)
+
+        assertTrue(result.errors.isEmpty(), result.errors.toString())
+        val source = result.functions["FOO"]!!
+        assertEquals(listOf("#DIM P_X"), source.dims)
+        assertTrue(source.body.none { it.trimStart().startsWith("#") })
+        assertEquals(listOf("A = 1"), source.body.map { it.trim() })
+    }
+
+    @Test
+    fun eventLabelsAreMarked() {
+        val dir = tempDir()
+        write(dir, "A.ERB", "@EVENTFIRST\nRETURN 0")
+
+        val result = ErbLoader().load(dir)
+
+        assertTrue(result.labels.getLabel("EVENTFIRST")!!.isEvent)
+    }
+
+    @Test
+    fun duplicateFunctionNamesErrorAndKeepTheFirst() {
+        val dir = tempDir()
+        write(dir, "A.ERB", "@FOO\nA = 1")
+        write(dir, "B.ERB", "@FOO\nA = 2")
+
+        val result = ErbLoader().load(dir)
+
+        assertEquals(1, result.functions.size)
+        assertEquals(listOf("A = 1"), result.functions["FOO"]!!.body.map { it.trim() })
+        assertTrue(result.errors.any { it.contains("duplicate function @FOO") }, result.errors.toString())
     }
 }

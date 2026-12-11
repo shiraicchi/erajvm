@@ -258,18 +258,28 @@ class VmControlFlowTest {
     }
 
     @Test
-    fun callBindsItsArgumentsToTheCalleesFirstCells() {
+    fun callBindsItsArgumentsToTheCalleesScopedStorage() {
+        // Task 6.4, Emuera's IntoFunction: the argument lands in the callee's
+        // ARG@CALLEE storage, not in a cell.
+        val store = VariableStore()
         val callee = FunctionBuilder("CALLEE")
-        callee.emit(Instruction.Return(callee.cell(0)))
+        callee.param(ParamSpec("ARG", 0))
+        val scopeCell = callee.newCell()
+        callee.emit(Instruction.Assign(scopeCell, callee.const("CALLEE")))
+        val indexCell = callee.newCell()
+        callee.emit(Instruction.Assign(indexCell, callee.const(0L)))
+        val argCell = callee.newCell()
+        callee.emit(Instruction.LoadVar(argCell, callee.varRef(VariableCode.ARG, null, scopeCell, indexCell)))
+        callee.emit(Instruction.Return(argCell))
         val caller = FunctionBuilder("CALLER")
-        val arg = caller.const(77L)
-        caller.emit(Instruction.Call(caller.const("CALLEE"), caller.cell(0), intArrayOf(arg)))
+        val ret = caller.newCell()
+        caller.emit(Instruction.Call(caller.const("CALLEE"), ret, intArrayOf(caller.const(77L))))
 
-        val vmWithTable = Vm(functionTableOf(callee.build()))
+        val vmWithTable = Vm(functionTableOf(callee.build()), store = store)
         val execution = vmWithTable.executeWithCells(caller.build(), emptyArray())
 
-        assertEquals(77L, execution.cells[0])
         assertEquals(77L, execution.lastReturnValue)
+        assertEquals(77L, store.scopedIntegerArray("ARG@CALLEE")[0])
     }
 
     @Test
@@ -357,50 +367,21 @@ class VmControlFlowTest {
         assertTrue(error.message!!.contains("NOWHERE"), "message was: ${error.message}")
     }
 
-    // ---- task 4.3: argument binding (ARG_/LOCAL_ -> frame cells) ----
-
-    @Test
-    fun argVariableResolvesToItsArgumentCell() {
-        val frame = CallFrame(
-            CompiledFunction("F", intArrayOf(), OperandPool(), emptyMap()),
-            0, arrayOfNulls<Any>(8), null, arrayOf(10L, 20L),
-        )
-        assertEquals(0, frame.cellIndexForVariable(resolve("ARG:1")))
-        assertEquals(1, frame.cellIndexForVariable(resolve("ARG:2")))
-        assertNull(frame.cellIndexForVariable(resolve("ARG:3")))
-    }
-
-    @Test
-    fun localVariableResolvesToTheCellAfterTheArguments() {
-        val frame = CallFrame(
-            CompiledFunction("F", intArrayOf(), OperandPool(), emptyMap()),
-            0, arrayOfNulls<Any>(8), null, arrayOf(10L, 20L),
-        )
-        assertEquals(2, frame.cellIndexForVariable(resolve("LOCAL:1")))
-        assertEquals(3, frame.cellIndexForVariable(resolve("LOCAL:2")))
-        assertNull(frame.cellIndexForVariable(resolve("LOCAL:7")))
-    }
-
-    @Test
-    fun nonFrameLocalVariableResolvesToNoCell() {
-        val frame = CallFrame(
-            CompiledFunction("F", intArrayOf(), OperandPool(), emptyMap()),
-            0, arrayOfNulls<Any>(4), null, emptyArray(),
-        )
-        assertNull(frame.cellIndexForVariable(resolve("MONEY")))
-        assertNull(frame.cellIndexForVariable(resolve("RESULT:1")))
-    }
-
     @Test
     fun nestedCallsKeepLocalCellsIndependentPerFrame() {
-        // B sets its own cell(5) to 20; A sets its own cell(5) to 10, calls B,
-        // then returns its own cell(5). B's write must not clobber A's cell(5).
+        // A receives 10 through its scoped ARG storage, sets its own cell(5),
+        // calls B (which sets its own cell(5) to 20), and returns its own
+        // cell(5). B's write must not clobber A's cell(5).
         val b = FunctionBuilder("B")
         b.emit(Instruction.Assign(b.cell(5), b.const(20L)))
         b.emit(Instruction.Return(b.cell(5)))
 
         val a = FunctionBuilder("A")
-        a.emit(Instruction.Assign(a.cell(5), a.cell(0)))
+        val aScope = a.newCell()
+        a.emit(Instruction.Assign(aScope, a.const("A")))
+        val aIndex = a.newCell()
+        a.emit(Instruction.Assign(aIndex, a.const(0L)))
+        a.emit(Instruction.LoadVar(a.cell(5), a.varRef(VariableCode.ARG, null, aScope, aIndex)))
         a.emit(Instruction.Call(a.const("B"), a.cell(6), IntArray(0)))
         a.emit(Instruction.Return(a.cell(5)))
 
